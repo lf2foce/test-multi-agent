@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Agent Research System - LlamaIndex & Google AI</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            color: #333;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 20px;
+            display: grid;
+            grid-template-columns: 1fr 400px;
+            gap: 20px;
+            min-height: 100vh;
+        }
+
+        .main-panel {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+            backdrop-filter: blur(10px);
+        }
+
+        .side-panel {
+            background: rgba(255, 255, 255, 0.9);
+            border-radius: 20px;
+            padding: 25px;
+            box-shadow: 0 15px 30px rgba(0, 0, 0, 0.1);
+            backdrop-filter: blur(10px);
+            max-height: calc(100vh - 40px);
+            overflow-y: auto;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        .header h1 {
+            color: #4a5568;
+            font-size: 2.5em;
+            margin-bottom: 10px;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .header p {
+            color: #718096;
+            font-size: 1.1em;
+            margin-bottom: 5px;
+        }
+
+        .header .docs-link {
+            color: #667eea;
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 0.9em;
+        }
+
+        .header .docs-link:hover {
+            text-decoration: underline;
+        }
+
+        .chat-container {
+            height: 500px;
+            border: 2px solid #e2e8f0;
+            border-radius: 15px;
+            overflow-y: auto;
+            padding: 20px;
+            margin-bottom: 20px;
+            background: #f8fafc;
+            scroll-behavior: smooth;
+        }
+
+        .message {
+            margin-bottom: 15px;
+            padding: 15px;
+            border-radius: 12px;
+            max-width: 80%;
+            word-wrap: break-word;
+        }
+
+        .user-message {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+            margin-left: auto;
+            text-align: right;
+        }
+
+        .bot-message {
+            background: #e2e8f0;
+            color: #2d3748;
+            margin-right: auto;
+            position: relative;
+        }
+
+        .research-agent-message {
+            background: linear-gradient(135deg, #e6fffa, #b2f5ea);
+            color: #234e52;
+            margin-right: auto;
+            border-left: 4px solid #38b2ac;
+        }
+
+        .write-agent-message {
+            background: linear-gradient(135deg, #fef5e7, #fed7aa);
+            color: #744210;
+            margin-right: auto;
+            border-left: 4px solid #f6ad55;
+        }
+
+        .review-agent-message {
+            background: linear-gradient(135deg, #f0fff4, #c6f6d5);
+            color: #22543d;
+            margin-right: auto;
+            border-left: 4px solid #48bb78;
+        }
+
+        .system-message {
+            background: #fed7d7;
+            color: #c53030;
+            margin: 0 auto;
+            text-align: center;
+            font-style: italic;
+        }
+
+        .agent-header {
+            font-size: 12px;
+            font-weight: bold;
+            margin-bottom: 8px;
+            opacity: 0.8;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .agent-icon {
+            font-size: 14px;
+        }
+
+        .input-container {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .message-input {
+            flex: 1;
+            padding: 15px;
+            border: 2px solid #e2e8f0;
+            border-radius: 12px;
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        .message-input:focus {
+            border-color: #667eea;
+        }
+
+        .send-button {
+            padding: 15px 25px;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            border-radius: 12px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: 600;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .send-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
+        }
+
+        .send-button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .control-button {
+            padding: 10px 15px;
+            border: 2px solid #e2e8f0;
+            background: white;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.3s;
+        }
+
+        .control-button:hover {
+            border-color: #667eea;
+            background: #f7fafc;
+        }
+
+        .control-button.active {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
+        }
+
+        .workflow-steps {
+            margin-top: 20px;
+        }
+
+        .workflow-steps h3 {
+            color: #4a5568;
+            margin-bottom: 15px;
+            font-size: 1.3em;
+        }
+
+        .step {
+            background: #f7fafc;
+            border-left: 4px solid #667eea;
+            padding: 12px;
+            margin-bottom: 10px;
+            border-radius: 0 8px 8px 0;
+            transition: transform 0.2s;
+        }
+
+        .step:hover {
+            transform: translateX(5px);
+        }
+
+        .step-header {
+            font-weight: 600;
+            color: #2d3748;
+            margin-bottom: 5px;
+        }
+
+        .step-content {
+            color: #718096;
+            font-size: 0.9em;
+        }
+
+        .step-time {
+            color: #a0aec0;
+            font-size: 0.8em;
+            margin-top: 5px;
+        }
+
+        .loading {
+            display: none;
+            text-align: center;
+            padding: 20px;
+        }
+
+        .loading.active {
+            display: block;
+        }
+
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 10px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .status-indicator {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            margin-right: 8px;
+        }
+
+        .status-connected {
+            background: #48bb78;
+        }
+
+        .status-disconnected {
+            background: #f56565;
+        }
+
+        .status-processing {
+            background: #ed8936;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .report-section {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f0fff4;
+            border-radius: 10px;
+            border: 1px solid #9ae6b4;
+        }
+
+        .report-section h4 {
+            color: #2f855a;
+            margin-bottom: 10px;
+        }
+
+        .report-content {
+            color: #2d3748;
+            line-height: 1.6;
+            white-space: pre-wrap;
+        }
+
+        .research-notes {
+            margin-top: 15px;
+            padding: 15px;
+            background: #ebf8ff;
+            border-radius: 10px;
+            border: 1px solid #90cdf4;
+        }
+
+        .research-notes h4 {
+            color: #2c5282;
+            margin-bottom: 10px;
+        }
+
+        .note-item {
+            margin-bottom: 10px;
+            padding: 8px;
+            background: white;
+            border-radius: 6px;
+            border-left: 3px solid #4299e1;
+        }
+
+        .note-title {
+            font-weight: 600;
+            color: #2c5282;
+            margin-bottom: 5px;
+        }
+
+        .note-content {
+            color: #4a5568;
+            font-size: 0.9em;
+        }
+
+        @media (max-width: 1200px) {
+            .container {
+                grid-template-columns: 1fr;
+                grid-template-rows: auto auto;
+            }
+            
+            .side-panel {
+                max-height: none;
+            }
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                padding: 10px;
+            }
+            
+            .main-panel, .side-panel {
+                padding: 20px;
+            }
+            
+            .header h1 {
+                font-size: 2em;
+            }
+            
+            .chat-container {
+                height: 400px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="main-panel">
+            <div class="header">
+                <h1>🤖 Multi-Agent Research System</h1>
+                <p>Được hỗ trợ bởi LlamaIndex AgentWorkflow & Google Gemini AI</p>
+                <a href="https://ai.google.dev/gemini-api/docs/llama-index" class="docs-link" target="_blank">
+                    📖 Dựa trên tài liệu Google AI
+                </a>
+            </div>
+            <div class="controls">
+                <button class="control-button active" id="streamBtn">🌊 Chế độ Streaming</button>
+                <button class="control-button" id="regularBtn">📝 Chế độ Thường</button>
+                <button class="control-button" id="clearBtn">🗑️ Xóa Chat</button>
+                <div style="margin-left: auto; display: flex; align-items: center;">
+                    <span class="status-indicator status-connected" id="statusIndicator"></span>
+                    <span id="statusText">Đã kết nối</span>
+                </div>
+            </div>
+
+            <div class="chat-container" id="chatContainer">
+                <div class="message system-message">
+                    🚀 Welcome to Multi-Agent Research System! Ask me to research any topic and I'll use ResearchAgent → WriteAgent → ReviewAgent workflow.
+                </div>
+            </div>
+
+            <div class="loading" id="loadingIndicator">
+                <div class="spinner"></div>
+                <p>Agents are working...</p>
+            </div>
+
+            <div class="input-container">
+                <input type="text" class="message-input" id="messageInput" 
+                       placeholder="Nhập tin nhắn của bạn..." 
+                       maxlength="500">
+                <button class="send-button" id="sendButton">Gửi 🚀</button>
+            </div>
+        </div>
+
+        <div class="side-panel">
+            <div class="workflow-steps">
+                <h3>🔄 Các Bước Workflow</h3>
+                <div id="workflowSteps">
+                    <div class="step">
+                        <div class="step-header">⚙️ System - Ready</div>
+                        <div class="step-content">Multi-agent system initialized and ready for requests</div>
+                        <div class="step-time">Ready to start</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="report-section" id="reportSection" style="display: none;">
+                <h4>📄 Báo Cáo Được Tạo</h4>
+                <div class="report-content" id="reportContent"></div>
+            </div>
+
+            <div class="research-notes" id="researchSection" style="display: none;">
+                <h4>🔍 Ghi Chú Nghiên Cứu</h4>
+                <div id="researchNotes"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        class MultiAgentChat {
+            constructor() {
+                this.isStreaming = true;
+                this.currentEventSource = null;
+                this.initializeElements();
+                this.bindEvents();
+            }
+
+            initializeElements() {
+                this.chatContainer = document.getElementById('chatContainer');
+                this.messageInput = document.getElementById('messageInput');
+                this.sendButton = document.getElementById('sendButton');
+                this.loadingIndicator = document.getElementById('loadingIndicator');
+                this.workflowSteps = document.getElementById('workflowSteps');
+                this.reportSection = document.getElementById('reportSection');
+                this.reportContent = document.getElementById('reportContent');
+                this.researchSection = document.getElementById('researchSection');
+                this.researchNotes = document.getElementById('researchNotes');
+                this.statusIndicator = document.getElementById('statusIndicator');
+                this.statusText = document.getElementById('statusText');
+            }
+
+            bindEvents() {
+                this.sendButton.addEventListener('click', () => this.sendMessage());
+                this.messageInput.addEventListener('keypress', (e) => {
+                    if (e.key === 'Enter') this.sendMessage();
+                });
+
+                document.getElementById('streamBtn').addEventListener('click', () => {
+                    this.setMode(true);
+                });
+
+                document.getElementById('regularBtn').addEventListener('click', () => {
+                    this.setMode(false);
+                });
+
+                document.getElementById('clearBtn').addEventListener('click', () => {
+                    this.clearChat();
+                });
+            }
+
+            setMode(streaming) {
+                this.isStreaming = streaming;
+                document.getElementById('streamBtn').classList.toggle('active', streaming);
+                document.getElementById('regularBtn').classList.toggle('active', !streaming);
+            }
+
+            async sendMessage() {
+                const message = this.messageInput.value.trim();
+                if (!message) return;
+
+                this.addMessage(message, 'user');
+                this.messageInput.value = '';
+                this.setLoading(true);
+                this.updateStatus('processing', 'Đang xử lý...');
+
+                try {
+                    if (this.isStreaming) {
+                        await this.sendStreamingMessage(message);
+                    } else {
+                        await this.sendRegularMessage(message);
+                    }
+                } catch (error) {
+                    console.error('Error:', error);
+                    this.addMessage(`Error: ${error.message}`, 'system');
+                    this.updateStatus('disconnected', 'Lỗi');
+                } finally {
+                    this.setLoading(false);
+                }
+            }
+
+            async sendStreamingMessage(message) {
+                const response = await fetch('/api/chat/stream', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ message })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let currentBotMessage = null;
+                let currentAgent = null;
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const chunk = decoder.decode(value);
+                    const lines = chunk.split('\n');
+
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const data = JSON.parse(line.slice(6));
+                                const result = this.handleStreamEvent(data, currentBotMessage, currentAgent);
+                                if (result) {
+                                    currentBotMessage = result.message;
+                                    currentAgent = result.agent;
+                                }
+                                
+                                if (data.type === 'final_result') {
+                                    this.handleFinalResult(data.data);
+                                    this.updateStatus('connected', 'Đã kết nối');
+                                }
+                            } catch (e) {
+                                console.error('Error parsing stream data:', e);
+                            }
+                        }
+                    }
+                }
+            }
+
+            async sendRegularMessage(message) {
+                const response = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ message })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const data = await response.json();
+                this.addMessage(data.response, 'bot');
+                this.updateWorkflowSteps(data.workflow_steps);
+                this.updateReport(data.report_content);
+                this.updateResearchNotes(data.research_notes);
+                this.updateStatus('connected', 'Đã kết nối');
+            }
+
+            handleStreamEvent(event, currentBotMessage, currentAgent) {
+                switch (event.type) {
+                    case 'agent_input':
+                        this.addWorkflowStep(`🤖 ${event.data.agent}`, 'Đầu vào Agent', event.data.message);
+                        break;
+                    case 'agent_stream':
+                        if (!currentBotMessage || currentAgent !== event.data.agent) {
+                            currentBotMessage = this.addMessage('', 'bot', event.data.agent);
+                            currentAgent = event.data.agent;
+                        }
+                        // Kiểm tra delta không null/undefined trước khi append
+                        if (event.data.delta && event.data.delta.trim() !== '') {
+                            this.appendToMessage(currentBotMessage, event.data.delta);
+                        }
+                        return { message: currentBotMessage, agent: currentAgent };
+                    case 'tool_call':
+                        this.addWorkflowStep('🔧 Gọi Công cụ', event.data.tool_name, event.data.arguments);
+                        break;
+                    case 'tool_result':
+                        this.addWorkflowStep('✅ Kết quả Công cụ', event.data.tool_name, event.data.result);
+                        break;
+                    case 'agent_output':
+                        // Kiểm tra response không null/undefined
+                        if (!event.data.response || event.data.response.trim() === '') {
+                            break;
+                        }
+                        
+                        // Add to workflow steps
+                        this.addWorkflowStep(`🎯 ${event.data.agent}`, 'Đầu ra', event.data.response);
+                        // Create new message for each agent
+                        if (!currentBotMessage || currentAgent !== event.data.agent) {
+                            currentBotMessage = this.addMessage(event.data.response, 'bot', event.data.agent);
+                            currentAgent = event.data.agent;
+                        } else {
+                            this.appendToMessage(currentBotMessage, '\n\n' + event.data.response);
+                        }
+                        return { message: currentBotMessage, agent: currentAgent };
+                    case 'error':
+                        this.addMessage(`Lỗi: ${event.data.error}`, 'system');
+                        break;
+                }
+                return null;
+            }
+
+            handleFinalResult(data) {
+                this.updateWorkflowSteps(data.workflow_steps);
+                this.updateReport(data.report_content);
+                this.updateResearchNotes(data.research_notes);
+            }
+
+            addMessage(content, type, agent = null) {
+                const messageDiv = document.createElement('div');
+                let messageClass = `message ${type}-message`;
+                
+                // Thêm class riêng cho từng agent
+                if (agent) {
+                    const agentClass = agent.toLowerCase().replace('agent', '-agent');
+                    messageClass = `message ${agentClass}-message`;
+                }
+                
+                messageDiv.className = messageClass;
+                
+                // Thêm header cho agent
+                if (agent && type === 'bot') {
+                    const agentIcons = {
+                        'ResearchAgent': '🔍',
+                        'WriteAgent': '✍️',
+                        'ReviewAgent': '📝'
+                    };
+                    
+                    const agentNames = {
+                        'ResearchAgent': 'Agent Nghiên Cứu',
+                        'WriteAgent': 'Agent Viết Báo Cáo',
+                        'ReviewAgent': 'Agent Đánh Giá'
+                    };
+                    
+                    const headerDiv = document.createElement('div');
+                    headerDiv.className = 'agent-header';
+                    headerDiv.innerHTML = `
+                        <span class="agent-icon">${agentIcons[agent] || '🤖'}</span>
+                        <span>${agentNames[agent] || agent}</span>
+                    `;
+                    messageDiv.appendChild(headerDiv);
+                }
+                
+                const contentDiv = document.createElement('div');
+                contentDiv.textContent = content;
+                messageDiv.appendChild(contentDiv);
+                
+                this.chatContainer.appendChild(messageDiv);
+                this.chatContainer.scrollTop = this.chatContainer.scrollHeight;
+                return messageDiv;
+            }
+
+            appendToMessage(messageElement, content) {
+                // Kiểm tra content không null/undefined
+                if (!content || content.trim() === '') return;
+                
+                // Tìm contentDiv trong messageElement
+                const contentDiv = messageElement.querySelector('div:last-child') || messageElement;
+                contentDiv.textContent += content;
+                this.chatContainer.scrollTop = this.chatContainer.scrollHeight;
+            }
+
+            addWorkflowStep(agent, action, content) {
+                const stepDiv = document.createElement('div');
+                stepDiv.className = 'step';
+                stepDiv.innerHTML = `
+                    <div class="step-header">${agent} - ${action}</div>
+                    <div class="step-content">${content.substring(0, 100)}${content.length > 100 ? '...' : ''}</div>
+                    <div class="step-time">${new Date().toLocaleTimeString()}</div>
+                `;
+                this.workflowSteps.appendChild(stepDiv);
+            }
+
+            updateWorkflowSteps(steps) {
+                this.workflowSteps.innerHTML = '';
+                steps.forEach(step => {
+                    const stepDiv = document.createElement('div');
+                    stepDiv.className = 'step';
+                    stepDiv.innerHTML = `
+                        <div class="step-header">${step.agent} - ${step.action}</div>
+                        <div class="step-content">${step.content}</div>
+                        <div class="step-time">${new Date(step.timestamp).toLocaleTimeString()}</div>
+                    `;
+                    this.workflowSteps.appendChild(stepDiv);
+                });
+            }
+
+            updateReport(reportContent) {
+                if (reportContent && reportContent !== "Not written yet.") {
+                    this.reportContent.textContent = reportContent;
+                    this.reportSection.style.display = 'block';
+                }
+            }
+
+            updateResearchNotes(notes) {
+                if (notes && Object.keys(notes).length > 0) {
+                    this.researchNotes.innerHTML = '';
+                    Object.entries(notes).forEach(([title, content]) => {
+                        const noteDiv = document.createElement('div');
+                        noteDiv.className = 'note-item';
+                        noteDiv.innerHTML = `
+                            <div class="note-title">${title}</div>
+                            <div class="note-content">${content.substring(0, 200)}${content.length > 200 ? '...' : ''}</div>
+                        `;
+                        this.researchNotes.appendChild(noteDiv);
+                    });
+                    this.researchSection.style.display = 'block';
+                }
+            }
+
+            setLoading(loading) {
+                this.loadingIndicator.classList.toggle('active', loading);
+                this.sendButton.disabled = loading;
+            }
+
+            updateStatus(status, text) {
+                this.statusIndicator.className = `status-indicator status-${status}`;
+                this.statusText.textContent = text;
+            }
+
+            clearChat() {
+                this.chatContainer.innerHTML = `
+                    <div class="message system-message">
+                        🚀 Chat cleared! Ready for new research requests.
+                    </div>
+                `;
+                this.workflowSteps.innerHTML = `
+                    <div class="step">
+                        <div class="step-header">⚙️ System - Ready</div>
+                        <div class="step-content">Multi-agent system initialized and ready for requests</div>
+                        <div class="step-time">Ready to start</div>
+                    </div>
+                `;
+                this.reportSection.style.display = 'none';
+                this.researchSection.style.display = 'none';
+                this.updateStatus('connected', 'Connected');
+            }
+        }
+
+        // Initialize the chat application
+        document.addEventListener('DOMContentLoaded', () => {
+            new MultiAgentChat();
+        });
+    </script>
+</body>
+</html>

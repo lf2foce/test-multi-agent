@@ -1,0 +1,22 @@
+# LlamaIndex AgentWorkflow 2025 Dependencies
+llama-index>=0.10.0
+llama-index-core>=0.10.0
+llama-index-llms-google-genai>=0.1.0
+llama-index-agent-workflow>=0.1.0
+llama-index-utils-workflow>=0.1.0
+
+# FastAPI and web dependencies
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+python-multipart>=0.0.6
+
+# Google AI dependencies (google-genai đã bao gồm Google Search)
+# Loại bỏ google-generativeai vì đây là package cũ
+# Loại bỏ llama-index-tools-google vì chỉ cần cho Gmail, Drive, etc.
+google-genai>=0.1.0
+
+# Other dependencies
+python-dotenv>=1.0.0
+pydantic>=2.0.0
+aiofiles>=23.0.0
+requests>=2.31.0
