@@ -377,6 +377,275 @@
             }
         }
 
+        .footnotes-section {
+            margin-top: 24px;
+            padding: 20px;
+            background: linear-gradient(145deg, #f8f9fa 0%, #ffffff 100%);
+            border-radius: 16px;
+            border: 1px solid #e9ecef;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .footnotes-section::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+        }
+        
+        .footnotes-section h4 {
+            margin: 0 0 16px 0;
+            color: #495057;
+            font-size: 18px;
+            font-weight: 700;
+            padding-bottom: 12px;
+            border-bottom: 2px solid transparent;
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%) bottom / 100% 2px no-repeat;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .footnotes-section h4::before {
+            content: '📚';
+            font-size: 16px;
+        }
+        
+        .footnote-item {
+            margin-bottom: 12px;
+            padding: 16px 20px;
+            background: linear-gradient(145deg, #ffffff 0%, #f8f9fa 100%);
+            border-radius: 12px;
+            border: 1px solid #e9ecef;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            line-height: 1.5;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .footnote-item::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 4px;
+            height: 100%;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+        
+        .footnote-item:hover {
+            background: linear-gradient(145deg, #f8f9fa 0%, #e9ecef 100%);
+            border-color: #667eea;
+            transform: translateY(-2px);
+            box-shadow: 0 8px 25px rgba(102, 126, 234, 0.15);
+        }
+        
+        .footnote-item:hover::before {
+            opacity: 1;
+        }
+        
+        .footnote-number {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 6px 10px;
+            border-radius: 50%;
+            font-size: 12px;
+            font-weight: 700;
+            min-width: 28px;
+            height: 28px;
+            text-align: center;
+            flex-shrink: 0;
+            margin-top: 2px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 3px 6px rgba(102, 126, 234, 0.3);
+            transition: all 0.3s ease;
+        }
+        
+        .footnote-link {
+            color: #495057;
+            text-decoration: none;
+            flex: 1;
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            transition: color 0.3s ease;
+        }
+        
+        .footnote-link:hover {
+            color: #667eea;
+            text-decoration: none;
+        }
+        
+        .footnote-link:hover .domain-name {
+            color: #667eea;
+        }
+        
+        .domain-name {
+            font-weight: 600;
+            color: #6c757d;
+            transition: color 0.3s ease;
+        }
+        
+        .link-icon {
+            font-size: 12px;
+            opacity: 0.7;
+        }
+        
+        .citation-superscript {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 2px 6px;
+            border-radius: 50%;
+            font-size: 10px;
+            font-weight: 700;
+            margin-left: 3px;
+            vertical-align: super;
+            text-decoration: none;
+            cursor: pointer;
+            display: inline-block;
+            min-width: 16px;
+            height: 16px;
+            line-height: 12px;
+            text-align: center;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: 0 2px 4px rgba(102, 126, 234, 0.3);
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .citation-superscript:hover {
+            background: linear-gradient(135deg, #764ba2 0%, #667eea 100%);
+            transform: scale(1.1) translateY(-1px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+        }
+        
+        .citation-superscript:active {
+            transform: scale(0.95);
+        }
+        
+        .citation-superscript::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3), transparent);
+            transition: left 0.5s;
+        }
+        
+        .citation-superscript:hover::before {
+            left: 100%;
+        }
+        
+        /* Tooltip for citations */
+        .citation-tooltip {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.9);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 500;
+            white-space: nowrap;
+            z-index: 1000;
+            opacity: 0;
+            visibility: hidden;
+            transform: translateY(-5px);
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            pointer-events: none;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        }
+        
+        .citation-tooltip::after {
+            content: '';
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            border: 5px solid transparent;
+            border-top-color: rgba(0, 0, 0, 0.9);
+        }
+        
+        .citation-superscript:hover .citation-tooltip {
+            opacity: 1;
+            visibility: visible;
+            transform: translateY(-10px);
+        }
+        
+        /* Style for inline citations in content */
+        .message-content [href] {
+            background: linear-gradient(135deg, rgba(102, 126, 234, 0.1) 0%, rgba(118, 75, 162, 0.1) 100%);
+            padding: 2px 6px;
+            border-radius: 6px;
+            font-weight: 500;
+            text-decoration: none;
+            color: #667eea;
+            border: 1px solid rgba(102, 126, 234, 0.2);
+            transition: all 0.3s ease;
+        }
+        
+        .message-content [href]:hover {
+            background: linear-gradient(135deg, rgba(102, 126, 234, 0.2) 0%, rgba(118, 75, 162, 0.2) 100%);
+            border-color: rgba(102, 126, 234, 0.4);
+            transform: translateY(-1px);
+            box-shadow: 0 2px 8px rgba(102, 126, 234, 0.2);
+        }
+        
+        /* Copy to clipboard button for citations */
+        .copy-citation {
+            background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
+            color: white;
+            border: none;
+            padding: 4px 8px;
+            border-radius: 6px;
+            font-size: 10px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin-left: 8px;
+            opacity: 0;
+            transform: scale(0.8);
+        }
+        
+        .footnote-item:hover .copy-citation {
+            opacity: 1;
+            transform: scale(1);
+        }
+        
+        .copy-citation:hover {
+            background: linear-gradient(135deg, #20c997 0%, #28a745 100%);
+            transform: scale(1.05);
+        }
+        
+        .copy-citation:active {
+            transform: scale(0.95);
+        }
+        
+        /* Pulse animation for new citations */
+        @keyframes citationPulse {
+            0% { box-shadow: 0 0 0 0 rgba(102, 126, 234, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(102, 126, 234, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(102, 126, 234, 0); }
+        }
+        
+        .citation-new {
+            animation: citationPulse 2s infinite;
+        }
+
         @media (max-width: 768px) {
             .container {
                 padding: 10px;
@@ -699,7 +968,18 @@
                 
                 // Tìm contentDiv trong messageElement
                 const contentDiv = messageElement.querySelector('div:last-child') || messageElement;
-                contentDiv.textContent += content;
+                
+                // Thêm content và xử lý citations nếu có
+                const currentText = contentDiv.textContent || '';
+                const newText = currentText + content;
+                
+                // Kiểm tra xem có citations không và render accordingly
+                if (newText.includes('**Nguồn tham khảo:**') || newText.includes('**Tài liệu tham khảo:**')) {
+                    contentDiv.innerHTML = this.renderCitations(newText);
+                } else {
+                    contentDiv.innerHTML = this.processMarkdownLinks(newText);
+                }
+                
                 this.chatContainer.scrollTop = this.chatContainer.scrollHeight;
             }
 
@@ -728,10 +1008,105 @@
                 });
             }
 
+            processMarkdownLinks(text) {
+                // Chuyển đổi markdown links [text](url) thành HTML links
+                let processedText = text.replace(/\[([^\]]+)\]\(([^\)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+                
+                // Tự động phát hiện và chuyển đổi URL thô thành link
+                processedText = processedText.replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+                
+                return processedText;
+            }
+
             updateReport(reportContent) {
                 if (reportContent && reportContent !== "Not written yet.") {
-                    this.reportContent.textContent = reportContent;
+                    this.reportContent.innerHTML = this.renderCitations(reportContent);
                     this.reportSection.style.display = 'block';
+                }
+            }
+
+            renderCitations(content) {
+                // Clean up any leftover brackets from old format
+                let cleanContent = content.replace(/\[https?:\/\/[^\]]+\]/g, (match) => {
+                    // Extract URL from brackets and return just the URL
+                    return match.slice(1, -1); // Remove [ and ]
+                });
+                
+                // Extract URLs from the content
+                const urlRegex = /https?:\/\/[^\s<>"]+/g;
+                const urls = cleanContent.match(urlRegex) || [];
+                
+                if (urls.length === 0) {
+                    return this.processMarkdownLinks(cleanContent);
+                }
+                
+                // Remove duplicates and create a mapping
+                const uniqueUrls = [...new Set(urls)];
+                let mainContent = cleanContent;
+                
+                // Replace URLs with superscript citation numbers in the main content
+                uniqueUrls.forEach((url, index) => {
+                    const citationNumber = index + 1;
+                    const domain = this.extractDomainName(url);
+                    const regex = new RegExp(url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+                    mainContent = mainContent.replace(regex, `<sup class="citation-superscript" data-tooltip="${domain}" onclick="this.scrollIntoView({behavior: 'smooth', block: 'center'});document.getElementById('footnote-${citationNumber}').scrollIntoView({behavior: 'smooth', block: 'center'});">${citationNumber}<span class="citation-tooltip">${domain}</span></sup>`);
+                });
+                
+                // Process markdown links in the main content
+                mainContent = this.processMarkdownLinks(mainContent);
+                
+                // Create the footnotes section with clean domain names
+                let footnotesHtml = '<div class="footnotes-section"><h4>📚 Nguồn tham khảo:</h4>';
+                uniqueUrls.forEach((url, index) => {
+                    const citationNumber = index + 1;
+                    // Extract clean domain name
+                    const domain = this.extractDomainName(url);
+                    footnotesHtml += `
+                        <div class="footnote-item" id="footnote-${citationNumber}">
+                            <span class="footnote-number">${citationNumber}</span>
+                            <a href="${url}" target="_blank" class="footnote-link" title="${url}">
+                                <span class="link-icon">🔗</span>
+                                <span class="domain-name">${domain}</span>
+                            </a>
+                            <button class="copy-citation" onclick="copyToClipboard('${url.replace(/'/g, "\\'")}')">📋 Copy</button>
+                        </div>`;
+                });
+                footnotesHtml += '</div>';
+                
+                return mainContent + '\n\n' + footnotesHtml;
+            }
+            
+            extractDomainName(url) {
+                try {
+                    const urlObj = new URL(url);
+                    let domain = urlObj.hostname;
+                    
+                    // Remove www. prefix
+                    if (domain.startsWith('www.')) {
+                        domain = domain.substring(4);
+                    }
+                    
+                    // Map common domains to friendly names
+                    const domainMap = {
+                        'investopedia.com': 'Investopedia',
+                        'bankrate.com': 'Bankrate',
+                        'wikipedia.org': 'Wikipedia',
+                        'vnexpress.net': 'VnExpress',
+                        'tuoitre.vn': 'Tuổi Trẻ',
+                        'thanhnien.vn': 'Thanh Niên',
+                        'dantri.com.vn': 'Dân Trí',
+                        'cafef.vn': 'CafeF',
+                        'vietstock.vn': 'VietStock',
+                        'techcrunch.com': 'TechCrunch',
+                        'cnn.com': 'CNN',
+                        'bbc.com': 'BBC'
+                    };
+                    
+                    return domainMap[domain] || domain;
+                } catch (e) {
+                    // If URL parsing fails, try to extract domain manually
+                    const match = url.match(/https?:\/\/(?:www\.)?([^\/?#]+)/);
+                    return match ? match[1] : url;
                 }
             }
 
@@ -741,9 +1116,10 @@
                     Object.entries(notes).forEach(([title, content]) => {
                         const noteDiv = document.createElement('div');
                         noteDiv.className = 'note-item';
+                        const processedContent = this.renderCitations(content);
                         noteDiv.innerHTML = `
-                            <div class="note-title">${title}</div>
-                            <div class="note-content">${content.substring(0, 200)}${content.length > 200 ? '...' : ''}</div>
+                            <div class="note-title">📝 ${title}</div>
+                            <div class="note-content">${processedContent}</div>
                         `;
                         this.researchNotes.appendChild(noteDiv);
                     });
@@ -779,6 +1155,52 @@
                 this.updateStatus('connected', 'Connected');
             }
         }
+        
+        // Global function for copying citations
+        function copyToClipboard(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                // Show success feedback
+                const button = event.target;
+                const originalText = button.innerHTML;
+                button.innerHTML = '✅ Copied!';
+                button.style.background = 'linear-gradient(135deg, #28a745 0%, #20c997 100%)';
+                
+                setTimeout(() => {
+                    button.innerHTML = originalText;
+                    button.style.background = 'linear-gradient(135deg, #28a745 0%, #20c997 100%)';
+                }, 2000);
+            }).catch(err => {
+                console.error('Failed to copy: ', err);
+                // Fallback for older browsers
+                const textArea = document.createElement('textarea');
+                textArea.value = text;
+                document.body.appendChild(textArea);
+                textArea.select();
+                document.execCommand('copy');
+                document.body.removeChild(textArea);
+                
+                const button = event.target;
+                const originalText = button.innerHTML;
+                button.innerHTML = '✅ Copied!';
+                setTimeout(() => {
+                    button.innerHTML = originalText;
+                }, 2000);
+            });
+        }
+        
+        // Add smooth scrolling and highlight effect for citations
+         document.addEventListener('click', function(e) {
+             if (e.target.classList.contains('citation-superscript')) {
+                 const citationNumber = e.target.textContent;
+                 const footnote = document.getElementById(`footnote-${citationNumber}`);
+                 if (footnote) {
+                     footnote.classList.add('citation-new');
+                     setTimeout(() => {
+                         footnote.classList.remove('citation-new');
+                     }, 4000);
+                 }
+             }
+         });
 
         // Initialize the chat application
         document.addEventListener('DOMContentLoaded', () => {

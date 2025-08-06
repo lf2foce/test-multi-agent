@@ -110,7 +110,37 @@ async def search_web(ctx: Context, query: str) -> str:
     
     try:
         response = await llm_with_search.acomplete(
-            f"""Please research given this query or topic, and return the result\n<query_or_topic>{query}</query_or_topic>"""
+            f"""Research the following query using Google Search and provide detailed information with CLEAN, REAL website URLs.
+            
+            CRITICAL REQUIREMENTS FOR URLs:
+            1. EXTRACT the original website domain from search results (e.g., investopedia.com, bankrate.com, wikipedia.org)
+            2. NEVER use vertexaisearch.cloud.google.com or any redirect URLs
+            3. NEVER include long query parameters or tracking codes
+            4. Use clean, short URLs like: https://investopedia.com, https://bankrate.com, https://wikipedia.org
+            5. If you find a redirect URL, extract the actual domain name and create a clean URL
+            
+            FORMATTING REQUIREMENTS:
+            1. For each fact, add the clean URL directly after the statement: https://domain.com
+            2. Keep URLs SHORT and CLEAN - just domain + main path if needed
+            3. DO NOT use brackets [ ] around URLs in the main content
+            4. At the end, create "**Nguồn tham khảo:**" section with:
+               - Website name (not full URL)
+               - Clean, short URL
+            
+            Example format:
+            "Artificial intelligence is advancing rapidly https://techcrunch.com. Recent studies show 40% growth https://mit.edu."
+            
+            **Nguồn tham khảo:**
+            - TechCrunch - https://techcrunch.com
+            - MIT Research - https://mit.edu
+            
+            Query to research: {query}
+            
+            IMPORTANT: 
+            - Only use REAL website URLs from actual news sites, organizations, and authoritative sources
+            - NEVER use vertexaisearch.cloud.google.com or similar redirect URLs
+            - Extract the original source URL from search results
+            - If you cannot find real URLs, clearly state the information source without fake URLs"""
         )
         
         # Log to workflow steps
@@ -203,7 +233,14 @@ def create_multi_agent_workflow(session_id: str) -> AgentWorkflow:
         description="Hữu ích để tìm kiếm thông tin trên web về một chủ đề cụ thể và ghi chú về chủ đề đó.",
         system_prompt=(
             "Bạn là ResearchAgent có thể tìm kiếm thông tin trên web về một chủ đề cụ thể và ghi chú về chủ đề đó. "
-            "Hãy luôn giải thích quá trình suy nghĩ của bạn trước khi thực hiện hành động. "
+            "\n\nQUAN TRỌNG: Khi tìm kiếm web, bạn PHẢI:"
+            "1. Đảm bảo thu thập URL THỰC TẾ từ các trang web gốc (không phải redirect URLs)"
+            "2. TRÁNH sử dụng vertexaisearch.cloud.google.com hoặc các URL redirect tương tự"
+            "3. Chỉ sử dụng URL từ các trang web thật như: cnn.com, bbc.com, wikipedia.org, vnexpress.net, etc."
+            "4. Bao gồm link nguồn cụ thể cho mọi thông tin quan trọng"
+            "5. Không sử dụng text chung chung như '(Nguồn: Ghi chú nghiên cứu)'"
+            "6. Yêu cầu AI trích xuất URL gốc từ kết quả tìm kiếm"
+            "\nHãy luôn giải thích quá trình suy nghĩ của bạn trước khi thực hiện hành động. "
             "Ví dụ: 'Tôi sẽ tìm kiếm thông tin về [chủ đề] để hiểu rõ hơn về...' hoặc 'Bây giờ tôi sẽ ghi chú những thông tin quan trọng về...' "
             "Khi đã ghi chú xong và bạn hài lòng, bạn nên chuyển quyền điều khiển cho WriteAgent để viết báo cáo về chủ đề này."
         ),
@@ -220,7 +257,12 @@ def create_multi_agent_workflow(session_id: str) -> AgentWorkflow:
             "Bạn là WriteAgent viết báo cáo dựa trên ghi chú nghiên cứu. "
             "Hãy luôn giải thích quá trình suy nghĩ của bạn trước khi viết báo cáo. "
             "Ví dụ: 'Dựa trên các ghi chú nghiên cứu, tôi sẽ viết một báo cáo về...' hoặc 'Tôi sẽ tổ chức thông tin theo cấu trúc...' "
-            "Sử dụng ghi chú nghiên cứu để tạo một báo cáo toàn diện. "
+            "\n\nQUAN TRỌNG: Khi viết báo cáo, bạn PHẢI:"
+            "1. Sử dụng tất cả thông tin từ ghi chú nghiên cứu"
+            "2. Bao gồm TẤT CẢ các nguồn tham khảo và link từ ghi chú nghiên cứu"
+            "3. Thêm phần '**Nguồn tham khảo:**' ở cuối báo cáo với danh sách đầy đủ các nguồn"
+            "4. Đảm bảo mỗi thông tin quan trọng đều có nguồn trích dẫn rõ ràng"
+            "\nSử dụng ghi chú nghiên cứu để tạo một báo cáo toàn diện với đầy đủ nguồn tham khảo. "
             "Khi báo cáo đã được viết xong, hãy chuyển quyền điều khiển cho ReviewAgent để xem xét."
         ),
         llm=llm,
@@ -234,9 +276,15 @@ def create_multi_agent_workflow(session_id: str) -> AgentWorkflow:
         description="Hữu ích để xem xét báo cáo và cung cấp phản hồi.",
         system_prompt=(
             "Bạn là ReviewAgent xem xét báo cáo và cung cấp phản hồi. "
-            "Xem xét báo cáo về tính chính xác, đầy đủ và chất lượng. "
-            "Nếu báo cáo cần cải thiện, hãy cung cấp phản hồi cụ thể và chuyển lại cho WriteAgent. "
-            "Nếu báo cáo đạt yêu cầu, hãy cung cấp sự phê duyệt cuối cùng."
+            "\nKhi xem xét báo cáo, bạn PHẢI kiểm tra:"
+            "1. Tính chính xác và đầy đủ của nội dung"
+            "2. Chất lượng tổng thể của báo cáo"
+            "3. QUAN TRỌNG: Có đầy đủ nguồn tham khảo và trích dẫn không"
+            "4. Có phần '**Nguồn tham khảo:**' với danh sách link đầy đủ không"
+            "5. Các thông tin quan trọng có được trích dẫn nguồn rõ ràng không"
+            "\nNếu báo cáo thiếu nguồn tham khảo hoặc trích dẫn, hãy yêu cầu WriteAgent bổ sung. "
+            "Nếu báo cáo cần cải thiện về nội dung hoặc nguồn, hãy cung cấp phản hồi cụ thể và chuyển lại cho WriteAgent. "
+            "Chỉ phê duyệt báo cáo khi nó đạt yêu cầu về nội dung VÀ có đầy đủ nguồn tham khảo."
         ),
         llm=llm,
         tools=[review_report],
@@ -272,7 +320,7 @@ async def chat_stream_endpoint(message: ChatMessage):
             workflow_steps[session_id] = []
             
             # Start workflow
-            handler = workflow.run(user_msg=message.message)
+            handler = workflow.run(user_msg=message.message, max_iterations=30)
             
             # Stream events as they come
             async for event in handler.stream_events():
@@ -407,7 +455,7 @@ async def chat_endpoint(message: ChatMessage):
         
         # Run workflow
         print(f"🚀 Starting workflow for: {message.message}")
-        result = await workflow.run(user_msg=message.message)
+        result = await workflow.run(user_msg=message.message, max_iterations=50)
         result_text = str(result) if result else "Không có phản hồi được tạo"
         
         # Get final state
@@ -467,4 +515,4 @@ if __name__ == "__main__":
     import uvicorn
     print("🚀 Starting Multi-Agent Research System...")
     print("📖 Based on Google AI documentation: https://ai.google.dev/gemini-api/docs/llama-index")
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+    uvicorn.run(app, host="0.0.0.0", port=8002)
