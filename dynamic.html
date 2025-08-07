@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Dynamic Multi-Agent RAG Chat</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 1000px; margin: 0 auto; padding: 20px; }
+        .main-container { display: flex; gap: 20px; }
+        .chat-section { flex: 2; }
+        .agent-section { flex: 1; border: 1px solid #ddd; padding: 15px; border-radius: 8px; }
+        .chat-container { border: 1px solid #ddd; height: 400px; overflow-y: scroll; padding: 10px; margin-bottom: 10px; border-radius: 8px; }
+        .input-container { display: flex; gap: 10px; margin-bottom: 10px; }
+        input[type="text"] { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 4px; }
+        button { padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; }
+        .send-btn { background-color: #007bff; color: white; }
+        .send-btn:hover { background-color: #0056b3; }
+        .stream-btn { background-color: #28a745; color: white; }
+        .stream-btn:hover { background-color: #1e7e34; }
+        .message { margin-bottom: 10px; padding: 8px; border-radius: 4px; }
+        .user { background-color: #e3f2fd; }
+        .assistant { background-color: #f3e5f5; }
+        .agent-item { margin-bottom: 15px; padding: 10px; border: 1px solid #eee; border-radius: 6px; }
+        .agent-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .agent-name { font-weight: bold; color: #333; }
+        .agent-status { font-size: 12px; padding: 2px 6px; border-radius: 3px; }
+        .status-enabled { background-color: #d4edda; color: #155724; }
+        .status-disabled { background-color: #f8d7da; color: #721c24; }
+        .status-locked { background-color: #fff3cd; color: #856404; }
+        .toggle-switch { position: relative; display: inline-block; width: 50px; height: 24px; }
+        .toggle-switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #ccc; transition: .4s; border-radius: 24px; }
+        .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; transition: .4s; border-radius: 50%; }
+        input:checked + .slider { background-color: #2196F3; }
+        input:checked + .slider:before { transform: translateX(26px); }
+        input:disabled + .slider { background-color: #999; cursor: not-allowed; }
+        .agent-description { font-size: 12px; color: #666; margin-top: 5px; }
+        .refresh-btn { background-color: #28a745; color: white; margin-bottom: 10px; }
+        .refresh-btn:hover { background-color: #218838; }
+        .system { background-color: #fff3cd; border-left: 4px solid #ffc107; }
+        .message pre { white-space: pre-wrap; font-family: monospace; background-color: #f5f5f5; padding: 5px; border-radius: 3px; margin: 5px 0; }
+    </style>
+</head>
+<body>
+    <h1>Dynamic Multi-Agent RAG Chat</h1>
+    <div class="input-container">
+        <input type="text" id="docSpaceId" placeholder="Doc Space ID" value="docspace_4ad232fb0bb1">
+        <input type="text" id="sessionId" placeholder="Session ID" value="default_session">
+    </div>
+    
+    <div class="main-container">
+        <div class="chat-section">
+            <div class="chat-container" id="chatContainer"></div>
+            <div class="input-container">
+                <input type="text" id="messageInput" placeholder="Nhập tin nhắn...">
+                <button class="send-btn" onclick="sendMessage()">Gửi</button>
+                <button class="stream-btn" onclick="sendStreamMessage()">Gửi Stream</button>
+                <button onclick="viewMemory()" style="background-color: #17a2b8; color: white; margin-left: 5px;">Xem Lịch Sử</button>
+                <button onclick="clearMemory()" style="background-color: #dc3545; color: white; margin-left: 5px;">Xóa Lịch Sử</button>
+            </div>
+        </div>
+        
+        <div class="agent-section">
+            <h3>Quản lý Agent</h3>
+            <button class="refresh-btn" onclick="loadAgentConfig()">Tải lại cấu hình</button>
+            <div id="agentList"></div>
+        </div>
+    </div>
+    
+    <script>
+        let currentAgentConfig = {};
+        
+        async function loadAgentConfig() {
+            const docSpaceId = document.getElementById('docSpaceId').value;
+            if (!docSpaceId) return;
+            
+            try {
+                const response = await fetch('/doc-spaces/' + docSpaceId + '/agents');
+                const data = await response.json();
+                currentAgentConfig = data.agent_config || {};
+                renderAgentList();
+            } catch (error) {
+                console.error('Lỗi khi tải cấu hình agent:', error);
+            }
+        }
+        
+        function renderAgentList() {
+            const agentList = document.getElementById('agentList');
+            const agents = {
+                'knowledge_agent': 'Knowledge Agent',
+                'order_agent': 'Order Agent', 
+                'support_agent': 'Support Agent'
+            };
+            
+            let html = '';
+            for (const [agentType, agentName] of Object.entries(agents)) {
+                const config = currentAgentConfig[agentType] || { enabled: false, locked: false, description: '' };
+                const isLocked = config.locked;
+                const isEnabled = config.enabled;
+                
+                let statusClass = 'status-disabled';
+                let statusText = 'Tắt';
+                if (isLocked) {
+                    statusClass = 'status-locked';
+                    statusText = 'Khóa';
+                } else if (isEnabled) {
+                    statusClass = 'status-enabled';
+                    statusText = 'Bật';
+                }
+                
+                html += '<div class="agent-item">' +
+                    '<div class="agent-header">' +
+                        '<div>' +
+                            '<div class="agent-name">' + agentName + '</div>' +
+                            '<span class="agent-status ' + statusClass + '">' + statusText + '</span>' +
+                        '</div>' +
+                        '<label class="toggle-switch">' +
+                            '<input type="checkbox" ' + (isEnabled ? 'checked' : '') + ' ' + (isLocked ? 'disabled' : '') + ' ' +
+                                   'onchange="toggleAgent(\'' + agentType + '\', this.checked)">' +
+                            '<span class="slider"></span>' +
+                        '</label>' +
+                    '</div>' +
+                    '<div class="agent-description">' + (config.description || 'Không có mô tả') + '</div>' +
+                '</div>';
+            }
+            agentList.innerHTML = html;
+        }
+        
+        async function toggleAgent(agentType, enabled) {
+            const docSpaceId = document.getElementById('docSpaceId').value;
+            if (!docSpaceId) return;
+            
+            if (!currentAgentConfig[agentType]) {
+                currentAgentConfig[agentType] = {};
+            }
+            currentAgentConfig[agentType].enabled = enabled;
+            
+            try {
+                const response = await fetch('/doc-spaces/' + docSpaceId + '/agents', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(currentAgentConfig)
+                });
+                
+                if (response.ok) {
+                    renderAgentList();
+                    console.log(agentType + ' đã được ' + (enabled ? 'bật' : 'tắt'));
+                } else {
+                    console.error('Lỗi khi cập nhật agent config');
+                    currentAgentConfig[agentType].enabled = !enabled;
+                    renderAgentList();
+                }
+            } catch (error) {
+                console.error('Lỗi khi cập nhật agent:', error);
+                currentAgentConfig[agentType].enabled = !enabled;
+                renderAgentList();
+            }
+        }
+        
+        async function sendMessage() {
+            const messageInput = document.getElementById('messageInput');
+            const docSpaceId = document.getElementById('docSpaceId').value;
+            const sessionId = document.getElementById('sessionId').value;
+            const chatContainer = document.getElementById('chatContainer');
+            
+            const message = messageInput.value.trim();
+            if (!message) return;
+            
+            chatContainer.innerHTML += '<div class="message user"><strong>Bạn:</strong> ' + message + '</div>';
+            messageInput.value = '';
+            
+            try {
+                const response = await fetch('/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        message: message, 
+                        doc_space_id: docSpaceId,
+                        session_id: sessionId 
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.response) {
+                    chatContainer.innerHTML += '<div class="message assistant"><strong>AI:</strong> ' + data.response + '</div>';
+                } else {
+                    chatContainer.innerHTML += '<div class="message assistant"><strong>Lỗi:</strong> ' + data.error + '</div>';
+                }
+            } catch (error) {
+                chatContainer.innerHTML += '<div class="message assistant"><strong>Lỗi:</strong> ' + error.message + '</div>';
+            }
+            
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+            // Auto focus back to input after message completes
+            document.getElementById('messageInput').focus();
+        }
+        
+        async function sendStreamMessage() {
+            const messageInput = document.getElementById('messageInput');
+            const docSpaceId = document.getElementById('docSpaceId').value;
+            const sessionId = document.getElementById('sessionId').value;
+            const chatContainer = document.getElementById('chatContainer');
+            
+            const message = messageInput.value.trim();
+            if (!message) return;
+            
+            chatContainer.innerHTML += '<div class="message user"><strong>Bạn:</strong> ' + message + '</div>';
+            messageInput.value = '';
+            
+            const streamMessageId = 'stream-' + Date.now();
+            chatContainer.innerHTML += '<div class="message assistant" id="' + streamMessageId + '"><strong>AI (Stream):</strong> Đang xử lý...</div>';
+            
+            try {
+                const response = await fetch('/chat/stream', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        message: message, 
+                        doc_space_id: docSpaceId,
+                        session_id: sessionId 
+                    })
+                });
+                
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let streamContent = '';
+                
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    
+                    const chunk = decoder.decode(value);
+                    const lines = chunk.split('\n');
+                    
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const eventData = JSON.parse(line.slice(6));
+                                const streamElement = document.getElementById(streamMessageId);
+                                
+                                if (eventData.type === 'stream') {
+                                    // Real streaming content - append delta to the response
+                                    streamContent += eventData.data;
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent;
+                                } else if (eventData.type === 'final_result') {
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + eventData.data;
+                                } else if (eventData.type === 'error') {
+                                    streamElement.innerHTML = '<strong>AI (Stream) - Lỗi:</strong> ' + eventData.data;
+                                } else if (eventData.type === 'agent_input') {
+                                    // Show agent processing status
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + eventData.data;
+                                } else if (eventData.type === 'tool_call') {
+                                    // Show tool call status
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent + '<br><em>' + eventData.data + '</em>';
+                                } else if (eventData.type === 'tool_result') {
+                                    // Show tool result status
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent + '<br><em>' + eventData.data + '</em>';
+                                } else if (eventData.type === 'agent_output') {
+                                    // Show agent completion status
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent + '<br><em>' + eventData.data + '</em>';
+                                } else {
+                                    // Handle other event types
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent + '<br><em>[' + eventData.type + '] ' + eventData.data + '</em>';
+                                }
+                            } catch (e) {
+                                console.log('Parse error:', e);
+                            }
+                        }
+                    }
+                }
+            } catch (error) {
+                const streamElement = document.getElementById(streamMessageId);
+                streamElement.innerHTML = '<strong>AI (Stream) - Lỗi:</strong> ' + error.message;
+            }
+            
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+            // Auto focus back to input after stream completes
+            document.getElementById('messageInput').focus();
+        }
+        
+        document.getElementById('messageInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendStreamMessage();
+            }
+        });
+        
+        async function viewMemory() {
+            const docSpaceId = document.getElementById('docSpaceId').value;
+            const sessionId = document.getElementById('sessionId').value;
+            
+            if (!docSpaceId || !sessionId) {
+                alert('Vui lòng nhập Doc Space ID và Session ID');
+                return;
+            }
+            
+            try {
+                const response = await fetch('/doc-spaces/' + docSpaceId + '/sessions/' + sessionId + '/memory');
+                const data = await response.json();
+                
+                const chatContainer = document.getElementById('chatContainer');
+                chatContainer.innerHTML += 
+                    '<div class="message system">' +
+                        '<strong>📋 Lịch Sử Conversation:</strong><br>' +
+                        'Session: ' + data.session_key + '<br>' +
+                        'Số tin nhắn: ' + data.message_count + '<br>' +
+                        (data.messages.length > 0 ? 
+                            '<details><summary>Chi tiết tin nhắn:</summary><pre>' + 
+                            data.messages.join('\n\n---\n\n') + 
+                            '</pre></details>' : 
+                            'Chưa có tin nhắn nào.'
+                        ) +
+                    '</div>';
+                chatContainer.scrollTop = chatContainer.scrollHeight;
+            } catch (error) {
+                console.error('Error viewing memory:', error);
+                alert('Lỗi khi xem lịch sử: ' + error.message);
+            }
+        }
+        
+        async function clearMemory() {
+            const docSpaceId = document.getElementById('docSpaceId').value;
+            const sessionId = document.getElementById('sessionId').value;
+            
+            if (!docSpaceId || !sessionId) {
+                alert('Vui lòng nhập Doc Space ID và Session ID');
+                return;
+            }
+            
+            if (!confirm('Bạn có chắc chắn muốn xóa lịch sử conversation này?')) {
+                return;
+            }
+            
+            try {
+                const response = await fetch('/doc-spaces/' + docSpaceId + '/sessions/' + sessionId + '/memory', {
+                    method: 'DELETE'
+                });
+                const data = await response.json();
+                
+                const chatContainer = document.getElementById('chatContainer');
+                chatContainer.innerHTML += 
+                    '<div class="message system">' +
+                        '<strong>🗑️ ' + data.message + '</strong>' +
+                    '</div>';
+                chatContainer.scrollTop = chatContainer.scrollHeight;
+            } catch (error) {
+                console.error('Error clearing memory:', error);
+                alert('Lỗi khi xóa lịch sử: ' + error.message);
+            }
+        }
+        
+        window.onload = function() {
+            loadAgentConfig();
+        };
+    </script>
+</body>
+</html>

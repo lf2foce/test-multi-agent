@@ -1,9 +1,10 @@
 import os
 import asyncio
 import json
+from datetime import datetime
 from typing import List, Dict, Any, Optional
 from fastapi import FastAPI, Request, Depends
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import create_engine, Column, String, Text, Boolean, Integer, JSON
 from sqlalchemy.orm import sessionmaker, Session, DeclarativeBase
@@ -20,6 +21,14 @@ from llama_index.core.vector_stores import MetadataFilters, MetadataFilter, Filt
 from llama_index.core.tools import FunctionTool
 from llama_index.core.agent.workflow import FunctionAgent, AgentWorkflow
 from llama_index.core.memory import Memory
+from llama_index.core.agent.workflow import (
+                AgentInput,
+                AgentOutput, 
+                ToolCall,
+                ToolCallResult,
+                AgentStream
+            )
+from llama_index.core.workflow import StopEvent, Context, JsonSerializer
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -29,6 +38,9 @@ app = FastAPI(title="Dynamic Multi-Agent RAG Application")
 
 # Global memory storage for sessions
 session_memories: Dict[str, Memory] = {}
+
+# Global context storage for sessions (for state sharing between agents)
+session_contexts: Dict[str, Context] = {}
 
 # SQLAlchemy setup
 class Base(DeclarativeBase):
@@ -98,10 +110,10 @@ index = VectorStoreIndex.from_vector_store(vector_store=vector_store)
 
 # Agent factory functions
 def create_knowledge_agent(doc_space_id: str, config: Dict[str, Any], agent_config: Dict[str, Any]) -> FunctionAgent:
-    """Create knowledge agent with can_handoff_to capabilities"""
+    """Create knowledge agent with enhanced handoff capabilities and context preservation"""
     
     def query_knowledge(q: str) -> str:
-        """Query knowledge base for specific doc space"""
+        """Original query knowledge function for backup"""
         query_engine = index.as_query_engine(
             similarity_top_k=3,
             filters=MetadataFilters(
@@ -117,11 +129,94 @@ def create_knowledge_agent(doc_space_id: str, config: Dict[str, Any], agent_conf
         response = query_engine.query(q)
         return str(response)
     
+    async def query_knowledge_with_context(ctx: Context, q: str) -> str:
+        """Query knowledge base for specific doc space with enhanced context management and duplicate prevention"""
+        # Get current state from context
+        current_state = await ctx.store.get("state", {})
+        
+        # Print conversation context for debugging
+        print(f"\n📋 Current conversation context:")
+        if "conversation_context" in current_state:
+            print(f"   Last query: {current_state['conversation_context'].get('last_query', 'None')}")
+            print(f"   From cache: {current_state['conversation_context'].get('from_cache', False)}")
+            print(f"   Response summary: {current_state['conversation_context'].get('last_response_summary', 'None')[:100]}...")
+        else:
+            print("   No conversation context found")
+        
+        if "query_history" in current_state:
+            print(f"   Query history count: {len(current_state['query_history'])}")
+        else:
+            print("   No query history found")
+        print("")
+        
+        # Check if similar query exists in history to avoid duplicate queries
+        if "query_history" in current_state:
+            for past_query in current_state["query_history"][-5:]:  # Check last 5 queries
+                # Simple similarity check - can be enhanced with semantic similarity
+                if q.lower().strip() == past_query["query"].lower().strip():
+                    print(f"🔄 Reusing cached response for query: {q}")
+                    # Update conversation context with cached info
+                    current_state["conversation_context"] = {
+                        "last_query": q,
+                        "last_response_summary": past_query["response"][:200] + "..." if len(past_query["response"]) > 200 else past_query["response"],
+                        "from_cache": True
+                    }
+                    await ctx.store.set("state", current_state)
+                    return past_query["response"]
+        
+        print(f"🔍 Querying knowledge base for: {q}")
+        
+        # Create query engine with enhanced context
+        query_engine = index.as_query_engine(
+            similarity_top_k=5,  # Increased for better context
+            filters=MetadataFilters(
+                filters=[
+                    MetadataFilter(
+                        key="doc_space_id",
+                        value=doc_space_id,
+                        operator=FilterOperator.EQ
+                    )
+                ]
+            ),
+        )
+        
+        # Query with context-aware prompt
+        context_info = ""
+        if "conversation_context" in current_state and not current_state["conversation_context"].get("from_cache", False):
+            context_info = f"\nContext từ cuộc hội thoại trước: {current_state['conversation_context']}"
+        
+        enhanced_query = f"Câu hỏi: {q}{context_info}"
+        response = query_engine.query(enhanced_query)
+        
+        # Store query and response in context for future reference
+        if "query_history" not in current_state:
+            current_state["query_history"] = []
+        
+        current_state["query_history"].append({
+            "query": q,
+            "response": str(response),
+            "timestamp": str(datetime.now())
+        })
+        
+        # Keep only last 10 queries to prevent memory bloat
+        if len(current_state["query_history"]) > 10:
+            current_state["query_history"] = current_state["query_history"][-10:]
+        
+        # Update conversation context with key information
+        current_state["conversation_context"] = {
+            "last_query": q,
+            "last_response_summary": str(response)[:200] + "..." if len(str(response)) > 200 else str(response),
+            "from_cache": False
+        }
+        
+        await ctx.store.set("state", current_state)
+        return str(response)
+    
     # Create tools
     qa_tool = FunctionTool.from_defaults(
-        fn=query_knowledge, 
+        fn=query_knowledge_with_context, 
         name="query_knowledge", 
-        description="Truy vấn cơ sở kiến thức về sản phẩm và thông tin"
+        description="Truy vấn cơ sở kiến thức về sản phẩm và thông tin. Sử dụng khi cần thông tin chi tiết về sản phẩm, dịch vụ hoặc chính sách."
     )
     tools = [qa_tool]
     
@@ -134,88 +229,230 @@ def create_knowledge_agent(doc_space_id: str, config: Dict[str, Any], agent_conf
     if agent_config.get("order_agent", {}).get("enabled", False):
         can_handoff_to.append("OrderAgent")
         enabled_agents_desc.append("OrderAgent (xử lý đơn hàng)")
-        handoff_instructions.append("- Đơn hàng, mua bán, thanh toán → chuyển đến OrderAgent")
+        handoff_instructions.append("- Yêu cầu đặt hàng, mua sản phẩm, thanh toán, kiểm tra đơn hàng → chuyển đến OrderAgent")
     
     if agent_config.get("support_agent", {}).get("enabled", False):
         can_handoff_to.append("SupportAgent")
         enabled_agents_desc.append("SupportAgent (hỗ trợ khách hàng)")
-        handoff_instructions.append("- Khiếu nại, hỗ trợ, vấn đề → chuyển đến SupportAgent")
+        handoff_instructions.append("- Khiếu nại, báo lỗi, yêu cầu hỗ trợ kỹ thuật, vấn đề với sản phẩm → chuyển đến SupportAgent")
     
-    # Create flexible system prompt based on enabled agents
-    base_prompt = "Bạn là KnowledgeAgent - trợ lý AI thông minh chuyên về truy vấn kiến thức và điều phối."
+    # Enhanced system prompt with better handoff logic
+    base_prompt = """Bạn là KnowledgeAgent - trợ lý AI thông minh chuyên về truy vấn kiến thức và điều phối.
+
+Vai trò chính:
+1. Trả lời câu hỏi về sản phẩm, dịch vụ, chính sách bằng query_knowledge
+2. Phân tích ý định người dùng để quyết định có cần chuyển hướng không
+3. Chỉ chuyển hướng khi thực sự cần thiết và phù hợp
+
+Quy tắc chuyển hướng:"""
     
     if enabled_agents_desc:
-        base_prompt += f" Bạn có thể chuyển hướng đến: {', '.join(enabled_agents_desc)}."
-        base_prompt += "\n\nKhi nào nên chuyển hướng:"
+        base_prompt += f"\n\nCác agent có sẵn: {', '.join(enabled_agents_desc)}"
+        base_prompt += "\n\nKhi nào cần chuyển hướng:"
         base_prompt += "\n" + "\n".join(handoff_instructions)
-        base_prompt += "\n- Các câu hỏi khác → sử dụng query_knowledge"
+        base_prompt += "\n\nLưu ý quan trọng:"
+        base_prompt += "\n- CHỈ chuyển hướng khi người dùng có ý định rõ ràng thực hiện hành động cụ thể"
+        base_prompt += "\n- KHÔNG chuyển hướng nếu chỉ hỏi thông tin chung"
+        base_prompt += "\n- Khi chuyển hướng, hãy giải thích lý do và tóm tắt ngắn gọn yêu cầu của người dùng"
     else:
-        base_prompt += " Sử dụng query_knowledge để trả lời các câu hỏi."
+        base_prompt += "\n\nSử dụng query_knowledge để trả lời mọi câu hỏi."
     
-    # Always use the dynamic base prompt to ensure it reflects current agent status
-    # Ignore any hard-coded system_prompt from config to maintain flexibility
-    final_system_prompt = base_prompt
-    
+    print(base_prompt)
     return FunctionAgent(
         name="KnowledgeAgent",
         description=config.get("description", "Trợ lý thông minh cho việc truy vấn kiến thức và điều phối"),
         tools=tools,
         can_handoff_to=can_handoff_to,
         verbose=True,
-        system_prompt=final_system_prompt
+        system_prompt=base_prompt,
+        llm=llm_gemini
     )
 
 def create_order_agent(doc_space_id: str, agent_config: Dict[str, Any]) -> FunctionAgent:
-    """Create order processing agent"""
+    """Create order processing agent with enhanced context preservation and handoff logic"""
     
-    def process_order(order_details: str) -> str:
-        """Process order information"""
-        return f"Đã xử lý đơn hàng: {order_details}. Đơn hàng sẽ được xử lý trong 24h."
+    def create_order(customer_name: str, phone: str, items: str, quantity: int = 1) -> str:
+        """Create a new order with validation and detailed response"""
+        import random
+        from datetime import datetime
+        
+        print(f"🔥 CREATE_ORDER FUNCTION CALLED: customer={customer_name}, phone={phone}, items={items}, quantity={quantity}", flush=True)
+       
+        
+        # Basic validation
+        if not customer_name or not phone or not items:
+            print("❌ CREATE_ORDER: Missing required information")
+            return "Lỗi: Thiếu thông tin bắt buộc. Cần có tên khách hàng, số điện thoại và sản phẩm."
+        
+        if quantity <= 0:
+            print("❌ CREATE_ORDER: Invalid quantity")
+            return "Lỗi: Số lượng phải lớn hơn 0."
+        
+        order_id = f"ORD{random.randint(10000, 99999)}"
+        print(f"✅ CREATE_ORDER: Successfully created order {order_id}")
+        return f"✅ Đã tạo thành công đơn hàng {order_id}\n📋 Khách hàng: {customer_name} ({phone})\n🛍️ Sản phẩm: {items} x{quantity}\n📊 Trạng thái: Đang xử lý\n⏰ Thời gian: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
     
     def check_order_status(order_id: str) -> str:
-        """Check order status"""
-        return f"Trạng thái đơn hàng {order_id}: Đang xử lý"
+        """Check order status with detailed information"""
+        print(f"🔍 CHECK_ORDER_STATUS FUNCTION CALLED: order_id={order_id}")
+        if not order_id:
+            print("❌ CHECK_ORDER_STATUS: Missing order ID")
+            return "Lỗi: Vui lòng cung cấp mã đơn hàng."
+        print(f"✅ CHECK_ORDER_STATUS: Checking status for {order_id}")
+        return f"📋 Đơn hàng {order_id}: Đang xử lý - Dự kiến giao hàng trong 2-3 ngày làm việc"
     
     def collect_order_info(customer_info: str) -> str:
         """Collect additional order information from customer"""
+        print(f"📝 COLLECT_ORDER_INFO FUNCTION CALLED: customer_info={customer_info}")
         return f"Đã ghi nhận thông tin: {customer_info}. Bạn có thể cung cấp thêm thông tin khác không?"
     
-    order_tool = FunctionTool.from_defaults(fn=process_order)
-    status_tool = FunctionTool.from_defaults(fn=check_order_status)
-    collect_tool = FunctionTool.from_defaults(fn=collect_order_info)
+    # Create tools with enhanced descriptions
+    create_order_tool = FunctionTool.from_defaults(
+        fn=create_order,
+        name="create_order",
+        description="Tạo đơn hàng mới. Cần thông tin: tên khách hàng, số điện thoại, sản phẩm và số lượng. Sử dụng khi khách hàng muốn đặt mua sản phẩm."
+    )
+    
+    status_tool = FunctionTool.from_defaults(
+        fn=check_order_status,
+        name="check_order_status",
+        description="Kiểm tra trạng thái và thông tin chi tiết đơn hàng theo mã đơn hàng. Sử dụng khi khách hàng muốn tra cứu đơn hàng."
+    )
+    
+    collect_tool = FunctionTool.from_defaults(
+        fn=collect_order_info,
+        name="collect_order_info",
+        description="Thu thập thông tin bổ sung từ khách hàng cho đơn hàng."
+    )
     
     # Use configuration from agent_config
     order_config = agent_config.get("order_agent", {})
     
-    # Enhanced system prompt for better interaction
-    default_prompt = """Bạn là OrderAgent - chuyên viên xử lý đơn hàng chuyên nghiệp. 
-    Khi nhận được yêu cầu đặt hàng, hãy:
-    1. Hỏi thông tin cần thiết như: tên sản phẩm, số lượng, địa chỉ giao hàng, số điện thoại
-    2. Xác nhận lại thông tin với khách hàng
-    3. Chỉ xử lý đơn hàng khi đã có đủ thông tin
-    4. Luôn thân thiện và hỗ trợ khách hàng tốt nhất
+    # Build can_handoff_to list based on enabled agents
+    can_handoff_to = []
+    enabled_agents_desc = []
+    handoff_instructions = []
     
-    Bạn có thể chuyển hướng về KnowledgeAgent nếu cần thông tin sản phẩm."""
+    # Always can handoff back to KnowledgeAgent
+    if agent_config.get("knowledge_agent", {}).get("enabled", False):
+        can_handoff_to.append("KnowledgeAgent")
+        enabled_agents_desc.append("KnowledgeAgent (truy vấn kiến thức)")
+        handoff_instructions.append("- Câu hỏi về thông tin sản phẩm, giá cả, chính sách → chuyển đến KnowledgeAgent")
     
+    if agent_config.get("support_agent", {}).get("enabled", False):
+        can_handoff_to.append("SupportAgent")
+        enabled_agents_desc.append("SupportAgent (hỗ trợ khách hàng)")
+        handoff_instructions.append("- Khiếu nại về đơn hàng, yêu cầu hỗ trợ, báo lỗi → chuyển đến SupportAgent")
+    
+    # Enhanced system prompt with clear responsibilities
+    base_prompt = """Bạn là OrderAgent - chuyên gia xử lý đơn hàng và giao dịch.
+
+Trách nhiệm chính:
+1. Tạo đơn hàng mới khi khách hàng muốn mua sản phẩm
+2. Kiểm tra trạng thái đơn hàng theo yêu cầu
+3. Thu thập đầy đủ thông tin cần thiết trước khi tạo đơn
+4. Chuyển hướng phù hợp khi cần thiết
+
+Quy trình tạo đơn hàng:
+- Thu thập: tên khách hàng, số điện thoại, sản phẩm, số lượng
+- Xác nhận thông tin trước khi tạo
+- Tạo đơn và cung cấp mã đơn hàng"""
+    
+    if enabled_agents_desc:
+        base_prompt += f"\n\nCác agent hỗ trợ: {', '.join(enabled_agents_desc)}"
+        base_prompt += "\n\nKhi nào cần chuyển hướng:"
+        base_prompt += "\n" + "\n".join(handoff_instructions)
+        base_prompt += "\n\nLưu ý: CHỈ chuyển hướng khi không thể xử lý bằng tools hiện có."
+    
+    print('order agent:', base_prompt)
     return FunctionAgent(
         name="OrderAgent",
         description=order_config.get("description", "Chuyên gia xử lý đơn hàng và giao dịch"),
-        tools=[order_tool, status_tool, collect_tool],
-        can_handoff_to=["KnowledgeAgent"],
+        tools=[create_order_tool, status_tool, collect_tool],
+        can_handoff_to=can_handoff_to,
         verbose=True,
-        system_prompt=order_config.get("system_prompt", default_prompt)
+        # system_prompt=order_config.get("system_prompt", base_prompt)
+        system_prompt=base_prompt,
+        llm=llm_gemini
     )
 
 def create_support_agent(doc_space_id: str, agent_config: Dict[str, Any]) -> FunctionAgent:
-    """Create customer support agent"""
+    """Create customer support agent with enhanced context preservation and issue tracking"""
     
-    def handle_complaint(complaint: str) -> str:
-        """Handle customer complaint"""
-        return f"Đã ghi nhận khiếu nại: {complaint}. Chúng tôi sẽ xử lý trong 2-3 ngày làm việc."
+    def handle_complaint(complaint: str, customer_name: str = "", order_id: str = "") -> str:
+        """Handle customer complaint with detailed tracking"""
+        import random
+        from datetime import datetime
+        
+        print(f"🎫 HANDLE_COMPLAINT FUNCTION CALLED: complaint={complaint}, customer={customer_name}, order_id={order_id}", flush=True)
+       
+        
+        if not complaint:
+            print("❌ HANDLE_COMPLAINT: Missing complaint description")
+            return "Lỗi: Vui lòng mô tả chi tiết vấn đề bạn gặp phải."
+            
+        ticket_id = f"TICKET{random.randint(1000, 9999)}"
+        complaint_info = {
+            "ticket_id": ticket_id,
+            "complaint": complaint,
+            "customer_name": customer_name,
+            "order_id": order_id,
+            "status": "open",
+            "created_at": datetime.now().isoformat()
+        }
+        
+        # Store complaint (in real app, this would be a database)
+        if not hasattr(handle_complaint, 'complaints_db'):
+            handle_complaint.complaints_db = {}
+        handle_complaint.complaints_db[ticket_id] = complaint_info
+        
+        print(f"✅ HANDLE_COMPLAINT: Created ticket {ticket_id}")
+        response = f"🎫 Đã tiếp nhận khiếu nại với mã số: {ticket_id}\n📝 Nội dung: {complaint}"
+        if customer_name:
+            response += f"\n👤 Khách hàng: {customer_name}"
+        if order_id:
+            response += f"\n📦 Đơn hàng liên quan: {order_id}"
+        response += f"\n⏰ Thời gian: {datetime.now().strftime('%d/%m/%Y %H:%M')}\n\n✅ Chúng tôi sẽ xử lý trong 24h và liên hệ lại với bạn."
+        return response
     
-    def provide_support(issue: str) -> str:
-        """Provide customer support"""
-        return f"Hỗ trợ cho vấn đề: {issue}. Vui lòng liên hệ hotline 1900-xxxx để được hỗ trợ trực tiếp."
+    def provide_support(issue: str, issue_type: str = "general") -> str:
+        """Provide technical support with categorization"""
+        import random
+        from datetime import datetime
+        
+        if not issue:
+            return "Lỗi: Vui lòng mô tả chi tiết vấn đề cần hỗ trợ."
+            
+        support_id = f"SUP{random.randint(1000, 9999)}"
+        
+        # Categorize common issues
+        solutions = {
+            "login": "Hướng dẫn đăng nhập: 1) Kiểm tra email/username 2) Reset mật khẩu nếu cần 3) Xóa cache trình duyệt",
+            "payment": "Vấn đề thanh toán: 1) Kiểm tra thông tin thẻ 2) Đảm bảo có đủ số dư 3) Thử phương thức thanh toán khác",
+            "delivery": "Vấn đề giao hàng: 1) Kiểm tra địa chỉ giao hàng 2) Liên hệ shipper 3) Theo dõi mã vận đơn",
+            "product": "Vấn đề sản phẩm: 1) Kiểm tra hướng dẫn sử dụng 2) Liên hệ bảo hành 3) Đổi trả nếu lỗi"
+        }
+        
+        response = f"🆔 Mã hỗ trợ: {support_id}\n📝 Vấn đề: {issue}\n📂 Loại: {issue_type}\n⏰ Thời gian: {datetime.now().strftime('%d/%m/%Y %H:%M')}\n\n"
+        
+        if issue_type in solutions:
+            response += f"💡 Hướng dẫn xử lý:\n{solutions[issue_type]}\n\n"
+        
+        response += "👨‍💻 Nếu vẫn chưa giải quyết được, đội ngũ kỹ thuật sẽ liên hệ hỗ trợ trực tiếp trong 2-4 giờ."
+        return response
+    
+    def check_ticket_status(ticket_id: str) -> str:
+        """Check complaint ticket status"""
+        from datetime import datetime
+        
+        if not ticket_id:
+            return "Lỗi: Vui lòng cung cấp mã ticket."
+            
+        if hasattr(handle_complaint, 'complaints_db') and ticket_id in handle_complaint.complaints_db:
+            ticket = handle_complaint.complaints_db[ticket_id]
+            created_time = datetime.fromisoformat(ticket['created_at']).strftime('%d/%m/%Y %H:%M')
+            return f"🎫 Ticket {ticket_id}:\n📝 Nội dung: {ticket['complaint']}\n📊 Trạng thái: {ticket['status']}\n⏰ Ngày tạo: {created_time}"
+        return f"❌ Không tìm thấy ticket {ticket_id}. Vui lòng kiểm tra lại mã số."
     
     def gather_issue_details(issue_info: str) -> str:
         """Gather more details about the customer issue"""
@@ -225,39 +462,78 @@ def create_support_agent(doc_space_id: str, agent_config: Dict[str, Any]) -> Fun
         """Escalate complex issues to human support"""
         return f"Đã chuyển vấn đề '{issue_description}' lên bộ phận hỗ trợ cấp cao. Chúng tôi sẽ liên hệ với bạn trong 2-4 giờ."
     
-    def log_support_ticket(ticket_info: str) -> str:
-        """Log support ticket for tracking"""
-        import uuid
-        ticket_id = str(uuid.uuid4())[:8]
-        return f"Đã tạo ticket hỗ trợ #{ticket_id} cho: {ticket_info}"
+    # Create tools with enhanced descriptions
+    complaint_tool = FunctionTool.from_defaults(
+        fn=handle_complaint,
+        name="handle_complaint",
+        description="Xử lý khiếu nại của khách hàng. Cần thông tin: mô tả khiếu nại, tên khách hàng (tùy chọn), mã đơn hàng (tùy chọn)."
+    )
     
-    complaint_tool = FunctionTool.from_defaults(fn=handle_complaint)
-    support_tool = FunctionTool.from_defaults(fn=provide_support)
+    support_tool = FunctionTool.from_defaults(
+        fn=provide_support,
+        name="provide_support",
+        description="Cung cấp hỗ trợ kỹ thuật. Cần thông tin: mô tả vấn đề, loại vấn đề (login/payment/delivery/product/general)."
+    )
+    
+    ticket_tool = FunctionTool.from_defaults(
+        fn=check_ticket_status,
+        name="check_ticket_status",
+        description="Kiểm tra trạng thái ticket khiếu nại theo mã số."
+    )
+    
     gather_tool = FunctionTool.from_defaults(fn=gather_issue_details)
     escalate_tool = FunctionTool.from_defaults(fn=escalate_to_human)
-    ticket_tool = FunctionTool.from_defaults(fn=log_support_ticket)
     
     # Use configuration from agent_config
     support_config = agent_config.get("support_agent", {})
+    print(support_config)
+    # Build can_handoff_to list based on enabled agents
+    can_handoff_to = []
+    enabled_agents_desc = []
+    handoff_instructions = []
     
-    # Enhanced system prompt for better customer support
-    default_prompt = """Bạn là SupportAgent - chuyên viên hỗ trợ khách hàng chuyên nghiệp và thân thiện.
-    Khi nhận được vấn đề từ khách hàng, hãy:
-    1. Lắng nghe và thấu hiểu vấn đề của khách hàng
-    2. Hỏi thêm chi tiết nếu cần để hiểu rõ vấn đề
-    3. Đưa ra giải pháp cụ thể và hữu ích
-    4. Nếu không thể giải quyết, hãy chuyển lên cấp cao
-    5. Luôn giữ thái độ tích cực và hỗ trợ tận tình
+    # Always can handoff back to KnowledgeAgent
+    if agent_config.get("knowledge_agent", {}).get("enabled", False):
+        can_handoff_to.append("KnowledgeAgent")
+        enabled_agents_desc.append("KnowledgeAgent (truy vấn kiến thức)")
+        handoff_instructions.append("- Câu hỏi về thông tin sản phẩm, chính sách, hướng dẫn → chuyển đến KnowledgeAgent")
     
-    Bạn có thể chuyển hướng về KnowledgeAgent nếu cần thông tin sản phẩm."""
+    if agent_config.get("order_agent", {}).get("enabled", False):
+        can_handoff_to.append("OrderAgent")
+        enabled_agents_desc.append("OrderAgent (xử lý đơn hàng)")
+        handoff_instructions.append("- Tạo đơn hàng mới, kiểm tra trạng thái đơn hàng → chuyển đến OrderAgent")
     
+    # Enhanced system prompt with clear responsibilities
+    base_prompt = """Bạn là SupportAgent - chuyên gia hỗ trợ khách hàng và xử lý khiếu nại.
+
+Trách nhiệm chính:
+1. Tiếp nhận và xử lý khiếu nại của khách hàng
+2. Cung cấp hỗ trợ kỹ thuật và giải đáp thắc mắc
+3. Theo dõi và cập nhật trạng thái các ticket
+4. Chuyển hướng phù hợp khi cần thiết
+
+Nguyên tắc làm việc:
+- Lắng nghe và thấu hiểu vấn đề của khách hàng
+- Thu thập thông tin chi tiết trước khi xử lý
+- Cung cấp giải pháp cụ thể và hữu ích
+- Theo dõi và đảm bảo vấn đề được giải quyết"""
+    
+    if enabled_agents_desc:
+        base_prompt += f"\n\nCác agent hỗ trợ: {', '.join(enabled_agents_desc)}"
+        base_prompt += "\n\nKhi nào cần chuyển hướng:"
+        base_prompt += "\n" + "\n".join(handoff_instructions)
+        base_prompt += "\n\nLưu ý: CHỈ chuyển hướng khi vấn đề nằm ngoài phạm vi hỗ trợ và khiếu nại."
+    
+    print(base_prompt)
+    print(support_config.get("system_prompt", base_prompt))
     return FunctionAgent(
         name="SupportAgent",
-        description=support_config.get("description", "Chuyên viên hỗ trợ khách hàng"),
-        tools=[complaint_tool, support_tool, gather_tool, escalate_tool, ticket_tool],
-        can_handoff_to=["KnowledgeAgent"],
+        description=support_config.get("description", "Chuyên gia hỗ trợ khách hàng và xử lý khiếu nại"),
+        tools=[complaint_tool, support_tool, ticket_tool, gather_tool, escalate_tool],
+        can_handoff_to=can_handoff_to,
         verbose=True,
-        system_prompt=support_config.get("system_prompt", default_prompt)
+        system_prompt=support_config.get("system_prompt", base_prompt),
+        llm=llm_gemini
     )
 
 # Agent factory registry
@@ -288,13 +564,11 @@ def load_agents_from_config(doc_space_id: str, agent_config: Dict[str, Any]) -> 
 
 # Remove the create_handoff_tools function as it's no longer needed with can_handoff_to
 
-
-
 # Cache for agent workflows
 workflow_cache = {}
 
 def get_agent_workflow(doc_space_id: str, db: Session) -> AgentWorkflow:
-    """Get or create agent workflow for doc space"""
+    """Get or create agent workflow for doc space with optimization"""
     cache_key = doc_space_id
     
     if cache_key in workflow_cache:
@@ -311,12 +585,16 @@ def get_agent_workflow(doc_space_id: str, db: Session) -> AgentWorkflow:
     if not agents:
         raise ValueError(f"No enabled agents found for doc space {doc_space_id}")
     
-    # Create agent workflow with swarm pattern
+    # Create agent workflow with swarm pattern and optimization
+    # Always use KnowledgeAgent as root agent for consistency
     workflow = AgentWorkflow(
         agents=agents,
-        root_agent=agents[0].name,  # Use first agent name as root
-        verbose=True
+        root_agent="KnowledgeAgent",  # Always use KnowledgeAgent as root #agents[0].name
+        verbose=True,
+        timeout=30.0
     )
+    
+
     
     # Cache the workflow
     workflow_cache[cache_key] = workflow
@@ -326,305 +604,49 @@ def get_agent_workflow(doc_space_id: str, db: Session) -> AgentWorkflow:
 @app.get("/", response_class=HTMLResponse)
 async def read_root():
     """Serve the chat interface"""
-    html_content = """
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>Dynamic Multi-Agent RAG Chat</title>
-        <style>
-            body { font-family: Arial, sans-serif; max-width: 1000px; margin: 0 auto; padding: 20px; }
-            .main-container { display: flex; gap: 20px; }
-            .chat-section { flex: 2; }
-            .agent-section { flex: 1; border: 1px solid #ddd; padding: 15px; border-radius: 8px; }
-            .chat-container { border: 1px solid #ddd; height: 400px; overflow-y: scroll; padding: 10px; margin-bottom: 10px; border-radius: 8px; }
-            .input-container { display: flex; gap: 10px; margin-bottom: 10px; }
-            input[type="text"] { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 4px; }
-            button { padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; }
-            .send-btn { background-color: #007bff; color: white; }
-            .send-btn:hover { background-color: #0056b3; }
-            .message { margin-bottom: 10px; padding: 8px; border-radius: 4px; }
-            .user { background-color: #e3f2fd; }
-            .assistant { background-color: #f3e5f5; }
-            .agent-item { margin-bottom: 15px; padding: 10px; border: 1px solid #eee; border-radius: 6px; }
-            .agent-header { display: flex; justify-content: between; align-items: center; margin-bottom: 8px; }
-            .agent-name { font-weight: bold; color: #333; }
-            .agent-status { font-size: 12px; padding: 2px 6px; border-radius: 3px; }
-            .status-enabled { background-color: #d4edda; color: #155724; }
-            .status-disabled { background-color: #f8d7da; color: #721c24; }
-            .status-locked { background-color: #fff3cd; color: #856404; }
-            .toggle-switch { position: relative; display: inline-block; width: 50px; height: 24px; }
-            .toggle-switch input { opacity: 0; width: 0; height: 0; }
-            .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #ccc; transition: .4s; border-radius: 24px; }
-            .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; transition: .4s; border-radius: 50%; }
-            input:checked + .slider { background-color: #2196F3; }
-            input:checked + .slider:before { transform: translateX(26px); }
-            input:disabled + .slider { background-color: #999; cursor: not-allowed; }
-            .agent-description { font-size: 12px; color: #666; margin-top: 5px; }
-            .refresh-btn { background-color: #28a745; color: white; margin-bottom: 10px; }
-            .refresh-btn:hover { background-color: #218838; }
-            .system { background-color: #fff3cd; border-left: 4px solid #ffc107; }
-        </style>
-    </head>
-    <body>
-        <h1>Dynamic Multi-Agent RAG Chat</h1>
-        <div class="input-container">
-            <input type="text" id="docSpaceId" placeholder="Doc Space ID" value="docspace_4ad232fb0bb1">
-            <input type="text" id="sessionId" placeholder="Session ID" value="default_session">
-        </div>
-        
-        <div class="main-container">
-            <div class="chat-section">
-                <div class="chat-container" id="chatContainer"></div>
-                <div class="input-container">
-                    <input type="text" id="messageInput" placeholder="Nhập tin nhắn...">
-                    <button class="send-btn" onclick="sendMessage()">Gửi</button>
-                    <button onclick="viewMemory()" style="background-color: #17a2b8; color: white; margin-left: 5px;">Xem Lịch Sử</button>
-                    <button onclick="clearMemory()" style="background-color: #dc3545; color: white; margin-left: 5px;">Xóa Lịch Sử</button>
-                </div>
-            </div>
-            
-            <div class="agent-section">
-                <h3>Quản lý Agent</h3>
-                <button class="refresh-btn" onclick="loadAgentConfig()">Tải lại cấu hình</button>
-                <div id="agentList"></div>
-            </div>
-        </div>
-        
-        <script>
-            let currentAgentConfig = {};
-            
-            async function loadAgentConfig() {
-                const docSpaceId = document.getElementById('docSpaceId').value;
-                if (!docSpaceId) return;
-                
-                try {
-                    const response = await fetch(`/doc-spaces/${docSpaceId}/agents`);
-                    const data = await response.json();
-                    currentAgentConfig = data.agent_config || {};
-                    renderAgentList();
-                } catch (error) {
-                    console.error('Lỗi khi tải cấu hình agent:', error);
-                }
-            }
-            
-            function renderAgentList() {
-                const agentList = document.getElementById('agentList');
-                const agents = {
-                    'knowledge_agent': 'Knowledge Agent',
-                    'order_agent': 'Order Agent', 
-                    'support_agent': 'Support Agent'
-                };
-                
-                let html = '';
-                for (const [agentType, agentName] of Object.entries(agents)) {
-                    const config = currentAgentConfig[agentType] || { enabled: false, locked: false, description: '' };
-                    const isLocked = config.locked;
-                    const isEnabled = config.enabled;
-                    
-                    let statusClass = 'status-disabled';
-                    let statusText = 'Tắt';
-                    if (isLocked) {
-                        statusClass = 'status-locked';
-                        statusText = 'Khóa';
-                    } else if (isEnabled) {
-                        statusClass = 'status-enabled';
-                        statusText = 'Bật';
-                    }
-                    
-                    html += `
-                        <div class="agent-item">
-                            <div class="agent-header">
-                                <div>
-                                    <div class="agent-name">${agentName}</div>
-                                    <span class="agent-status ${statusClass}">${statusText}</span>
-                                </div>
-                                <label class="toggle-switch">
-                                    <input type="checkbox" ${isEnabled ? 'checked' : ''} ${isLocked ? 'disabled' : ''} 
-                                           onchange="toggleAgent('${agentType}', this.checked)">
-                                    <span class="slider"></span>
-                                </label>
-                            </div>
-                            <div class="agent-description">${config.description || 'Không có mô tả'}</div>
-                        </div>
-                    `;
-                }
-                agentList.innerHTML = html;
-            }
-            
-            async function toggleAgent(agentType, enabled) {
-                const docSpaceId = document.getElementById('docSpaceId').value;
-                if (!docSpaceId) return;
-                
-                // Update local config
-                if (!currentAgentConfig[agentType]) {
-                    currentAgentConfig[agentType] = {};
-                }
-                currentAgentConfig[agentType].enabled = enabled;
-                
-                try {
-                    const response = await fetch(`/doc-spaces/${docSpaceId}/agents`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(currentAgentConfig)
-                    });
-                    
-                    if (response.ok) {
-                        renderAgentList();
-                        console.log(`${agentType} đã được ${enabled ? 'bật' : 'tắt'}`);
-                    } else {
-                        console.error('Lỗi khi cập nhật agent config');
-                        // Revert the change
-                        currentAgentConfig[agentType].enabled = !enabled;
-                        renderAgentList();
-                    }
-                } catch (error) {
-                    console.error('Lỗi khi cập nhật agent:', error);
-                    // Revert the change
-                    currentAgentConfig[agentType].enabled = !enabled;
-                    renderAgentList();
-                }
-            }
-            
-            async function sendMessage() {
-                const messageInput = document.getElementById('messageInput');
-                const docSpaceId = document.getElementById('docSpaceId').value;
-                const sessionId = document.getElementById('sessionId').value;
-                const chatContainer = document.getElementById('chatContainer');
-                
-                const message = messageInput.value.trim();
-                if (!message) return;
-                
-                // Add user message to chat
-                chatContainer.innerHTML += `<div class="message user"><strong>Bạn:</strong> ${message}</div>`;
-                messageInput.value = '';
-                
-                try {
-                    const response = await fetch('/chat', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ 
-                            message: message, 
-                            doc_space_id: docSpaceId,
-                            session_id: sessionId 
-                        })
-                    });
-                    
-                    const data = await response.json();
-                    
-                    if (data.response) {
-                        chatContainer.innerHTML += `<div class="message assistant"><strong>AI:</strong> ${data.response}</div>`;
-                    } else {
-                        chatContainer.innerHTML += `<div class="message assistant"><strong>Lỗi:</strong> ${data.error}</div>`;
-                    }
-                } catch (error) {
-                    chatContainer.innerHTML += `<div class="message assistant"><strong>Lỗi:</strong> ${error.message}</div>`;
-                }
-                
-                chatContainer.scrollTop = chatContainer.scrollHeight;
-            }
-            
-            document.getElementById('messageInput').addEventListener('keypress', function(e) {
-                if (e.key === 'Enter') {
-                    sendMessage();
-                }
-            });
-            
-            // View memory function
-            async function viewMemory() {
-                const docSpaceId = document.getElementById('docSpaceId').value;
-                const sessionId = document.getElementById('sessionId').value;
-                
-                if (!docSpaceId || !sessionId) {
-                    alert('Vui lòng nhập Doc Space ID và Session ID');
-                    return;
-                }
-                
-                try {
-                    const response = await fetch(`/doc-spaces/${docSpaceId}/sessions/${sessionId}/memory`);
-                    const data = await response.json();
-                    
-                    const chatContainer = document.getElementById('chatContainer');
-                    chatContainer.innerHTML += `
-                        <div class="message system">
-                            <strong>📋 Lịch Sử Conversation:</strong><br>
-                            Session: ${data.session_key}<br>
-                            Số tin nhắn: ${data.message_count}<br>
-                            ${data.messages.length > 0 ? 
-                                '<details><summary>Chi tiết tin nhắn:</summary><pre>' + 
-                                data.messages.join('\\n\\n---\\n\\n') + 
-                                '</pre></details>' : 
-                                'Chưa có tin nhắn nào.'
-                            }
-                        </div>
-                    `;
-                    chatContainer.scrollTop = chatContainer.scrollHeight;
-                } catch (error) {
-                    console.error('Error viewing memory:', error);
-                    alert('Lỗi khi xem lịch sử: ' + error.message);
-                }
-            }
-            
-            // Clear memory function
-            async function clearMemory() {
-                const docSpaceId = document.getElementById('docSpaceId').value;
-                const sessionId = document.getElementById('sessionId').value;
-                
-                if (!docSpaceId || !sessionId) {
-                    alert('Vui lòng nhập Doc Space ID và Session ID');
-                    return;
-                }
-                
-                if (!confirm('Bạn có chắc chắn muốn xóa lịch sử conversation này?')) {
-                    return;
-                }
-                
-                try {
-                    const response = await fetch(`/doc-spaces/${docSpaceId}/sessions/${sessionId}/memory`, {
-                        method: 'DELETE'
-                    });
-                    const data = await response.json();
-                    
-                    const chatContainer = document.getElementById('chatContainer');
-                    chatContainer.innerHTML += `
-                        <div class="message system">
-                            <strong>🗑️ ${data.message}</strong>
-                        </div>
-                    `;
-                    chatContainer.scrollTop = chatContainer.scrollHeight;
-                } catch (error) {
-                    console.error('Error clearing memory:', error);
-                    alert('Lỗi khi xóa lịch sử: ' + error.message);
-                }
-            }
-            
-            // Load agent config on page load
-            window.onload = function() {
-                loadAgentConfig();
-            };
-        </script>
-    </body>
-    </html>
-    """
+    with open("dynamic.html", "r", encoding="utf-8") as f:
+        html_content = f.read()
     return HTMLResponse(content=html_content)
 
 @app.post("/chat")
 async def chat(request: ChatRequest, db: Session = Depends(get_db)):
-    """Handle chat requests with dynamic agent configuration"""
+    """Handle chat requests with dynamic agent configuration and context sharing"""
     try:
         # Get or create memory for the session
         session_key = f"{request.doc_space_id}_{request.session_id}"
         if session_key not in session_memories:
             session_memories[session_key] = Memory.from_defaults(
                 session_id=session_key, 
-                token_limit=30000  # Increased token limit for better memory
+                token_limit=40000,  # Enhanced token limit
+                chat_history_token_ratio=0.7,  # 70% for short-term memory
+                token_flush_size=3000  # Flush size for long-term memory
             )
         memory = session_memories[session_key]
         
-        # Get agent workflow for the doc space (without memory)
+        # Get agent workflow for the doc space
         workflow = get_agent_workflow(request.doc_space_id, db)
         
-        # Use agent workflow to process the message
-        response = await workflow.run(user_msg=request.message, memory=memory)
+        # Get or create context for state sharing between agents
+        context_key = f"{request.doc_space_id}_{request.session_id}"
+        if context_key not in session_contexts:
+            ctx = Context(workflow)
+            # Initialize state for agents using ctx.store
+            await ctx.store.set("state", {
+                "customer_info": {},
+                "order_details": {},
+                "conversation_context": {},
+                "handoff_data": {}
+            })
+            session_contexts[context_key] = ctx
+        else:
+            ctx = session_contexts[context_key]
+        
+        # Use agent workflow to process the message with context
+        response = await workflow.run(
+            user_msg=request.message, 
+            memory=memory,
+            ctx=ctx
+        )
         
         return JSONResponse(content={"response": str(response)})
         
@@ -633,6 +655,132 @@ async def chat(request: ChatRequest, db: Session = Depends(get_db)):
             content={"error": f"Đã xảy ra lỗi: {str(e)}"},
             status_code=500
         )
+
+@app.post("/chat/stream")
+async def chat_stream(request: ChatRequest, db: Session = Depends(get_db)):
+    """Handle streaming chat requests with context-aware multi-agent workflow"""
+    
+    async def generate_stream():
+        try:
+            # Get or create memory for the session
+            session_key = f"{request.doc_space_id}_{request.session_id}"
+            if session_key not in session_memories:
+                session_memories[session_key] = Memory.from_defaults(
+                    session_id=session_key, 
+                    token_limit=40000,  # Enhanced token limit
+                    chat_history_token_ratio=0.7,  # 70% for short-term memory
+                    token_flush_size=3000  # Flush size for long-term memory
+                )
+            memory = session_memories[session_key]
+            
+            # Get agent workflow for the doc space
+            workflow = get_agent_workflow(request.doc_space_id, db)
+            
+            # Get or create context for state sharing between agents (Google LlamaIndex approach)
+            context_key = f"{request.doc_space_id}_{request.session_id}"
+            if context_key not in session_contexts:
+                ctx = Context(workflow)
+                # Initialize state for agents using ctx.store (following Google's approach)
+                await ctx.store.set("state", {
+                    "customer_info": {},
+                    "orders": {},
+                    "support_tickets": {},
+                    "agent_notes": {},
+                    "current_agent": "KnowledgeAgent",
+                    "conversation_context": {}
+                })
+                session_contexts[context_key] = ctx
+            else:
+                ctx = session_contexts[context_key]
+            
+            # Send initial processing message
+            yield f"data: {json.dumps({'type': 'processing', 'data': 'Đang xử lý yêu cầu...'})}\n\n"
+            
+            # Run workflow with streaming and context
+            handler = workflow.run(
+                user_msg=request.message, 
+                memory=memory,
+                ctx=ctx
+            )
+            
+            # Stream events as they come in
+            async for event in handler.stream_events():
+                if isinstance(event, AgentInput):
+                    agent_name = getattr(event, 'current_agent_name', 'Unknown')
+                    agent_input_data = {
+                        "type": "agent_input",
+                        "data": f"Agent {agent_name} đang xử lý..."
+                    }
+                    yield f"data: {json.dumps(agent_input_data)}\n\n"
+                    
+                elif isinstance(event, AgentStream):
+                    # Stream the actual response content
+                    stream_data = {
+                        "type": "stream",
+                        "data": event.delta or ""
+                    }
+                    yield f"data: {json.dumps(stream_data)}\n\n"
+                    
+                elif isinstance(event, ToolCall):
+                    tool_call_data = {
+                        "type": "tool_call",
+                        "data": f"Đang gọi công cụ: {event.tool_name}"
+                    }
+                    yield f"data: {json.dumps(tool_call_data)}\n\n"
+                    
+                elif isinstance(event, ToolCallResult):
+                    tool_result_data = {
+                        "type": "tool_result", 
+                        "data": f"Hoàn thành công cụ: {event.tool_name}"
+                    }
+                    yield f"data: {json.dumps(tool_result_data)}\n\n"
+                    
+                elif isinstance(event, AgentOutput):
+                    agent_output_data = {
+                        "type": "agent_output",
+                        "data": "Agent đã hoàn thành xử lý"
+                    }
+                    yield f"data: {json.dumps(agent_output_data)}\n\n"
+                    
+                elif isinstance(event, StopEvent):
+                    stop_data = {
+                        "type": "stop_event",
+                        "data": "Workflow đã hoàn thành"
+                    }
+                    yield f"data: {json.dumps(stop_data)}\n\n"
+            
+            # Get the final result
+            final_response = await handler
+            
+            # Get state to check which agent was used (following Google's approach)
+            state = await ctx.store.get("state", {})
+            current_agent = state.get("current_agent", "KnowledgeAgent")
+            
+            # Send final result with agent info
+            final_data = {
+                "type": "final_result",
+                "data": str(final_response),
+                "agent": current_agent,
+                "session_id": request.session_id
+            }
+            yield f"data: {json.dumps(final_data)}\n\n"
+
+        except Exception as e:
+            error_data = {
+                "type": "error",
+                "data": f"Đã xảy ra lỗi: {str(e)}"
+            }
+            yield f"data: {json.dumps(error_data)}\n\n"
+    
+    return StreamingResponse(
+        generate_stream(),
+        media_type="text/plain",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "Content-Type": "text/event-stream"
+        }
+    )
 
 @app.get("/doc-spaces/{doc_space_id}/agents")
 async def get_agent_config(doc_space_id: str, db: Session = Depends(get_db)):

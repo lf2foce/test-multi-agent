@@ -1,9 +1,9 @@
-# LlamaIndex AgentWorkflow 2025 Dependencies
-llama-index>=0.10.0
-llama-index-core>=0.10.0
-llama-index-llms-google-genai>=0.1.0
-llama-index-agent-workflow>=0.1.0
-llama-index-utils-workflow>=0.1.0
+# LlamaIndex AgentWorkflow 2025 Dependencies - Updated to 0.12+
+llama-index>=0.12.0
+llama-index-core>=0.12.0
+llama-index-llms-google-genai>=0.2.0
+llama-index-vector-stores-postgres>=0.2.0
+llama-index-embeddings-google-genai>=0.2.0
 
 # FastAPI and web dependencies
 fastapi>=0.104.0
