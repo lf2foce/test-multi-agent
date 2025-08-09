@@ -727,13 +727,23 @@ async def chat(request: ChatRequest, db: Session = Depends(get_db)):
         # Get or create memory for the session
         session_key = f"{request.doc_space_id}_{request.session_id}"
         if session_key not in session_memories:
-            session_memories[session_key] = Memory.from_defaults(
-                session_id=session_key, 
-                token_limit=40000,  # Enhanced token limit
-                chat_history_token_ratio=0.7,  # 70% for short-term memory
-                token_flush_size=3000,  # Flush size for long-term memory
-                async_database_uri=convert_url_for_asyncpg(os.getenv("DATABASE_URL", ""))  # Use PostgreSQL with asyncpg for memory storage
-            )
+            try:
+                session_memories[session_key] = Memory.from_defaults(
+                    session_id=session_key, 
+                    token_limit=40000,  # Enhanced token limit
+                    chat_history_token_ratio=0.7,  # 70% for short-term memory
+                    token_flush_size=3000,  # Flush size for long-term memory
+                    async_database_uri=convert_url_for_asyncpg(os.getenv("DATABASE_URL", ""))  # Use PostgreSQL with asyncpg for memory storage
+                )
+            except Exception as e:
+                print(f"Error creating async memory for session {session_key}: {e}")
+                # Fallback to in-memory storage
+                session_memories[session_key] = Memory.from_defaults(
+                    session_id=session_key, 
+                    token_limit=40000,
+                    chat_history_token_ratio=0.7,
+                    token_flush_size=3000
+                )
         memory = session_memories[session_key]
         
         # Get agent workflow for the doc space
@@ -742,15 +752,21 @@ async def chat(request: ChatRequest, db: Session = Depends(get_db)):
         # Get or create context for state sharing between agents
         context_key = f"{request.doc_space_id}_{request.session_id}"
         if context_key not in session_contexts:
-            ctx = Context(workflow)
-            # Initialize state for agents using ctx.store
-            await ctx.store.set("state", {
-                "customer_info": {},
-                "order_details": {},
-                "conversation_context": {},
-                "handoff_data": {}
-            })
-            session_contexts[context_key] = ctx
+            try:
+                ctx = Context(workflow)
+                # Initialize state for agents using ctx.store
+                await ctx.store.set("state", {
+                    "customer_info": {},
+                    "order_details": {},
+                    "conversation_context": {},
+                    "handoff_data": {}
+                })
+                session_contexts[context_key] = ctx
+            except Exception as e:
+                print(f"Error creating async context for session {context_key}: {e}")
+                # Fallback to basic context
+                ctx = Context(workflow)
+                session_contexts[context_key] = ctx
         else:
             ctx = session_contexts[context_key]
         
@@ -778,13 +794,23 @@ async def chat_stream(request: ChatRequest, db: Session = Depends(get_db)):
             # Get or create memory for the session
             session_key = f"{request.doc_space_id}_{request.session_id}"
             if session_key not in session_memories:
-                session_memories[session_key] = Memory.from_defaults(
-                    session_id=session_key, 
-                    token_limit=40000,  # Enhanced token limit
-                    chat_history_token_ratio=0.7,  # 70% for short-term memory
-                    token_flush_size=3000,  # Flush size for long-term memory
-                    async_database_uri=convert_url_for_asyncpg(os.getenv("DATABASE_URL", ""))  # Use PostgreSQL with asyncpg for memory storage
-                )
+                try:
+                    session_memories[session_key] = Memory.from_defaults(
+                        session_id=session_key, 
+                        token_limit=40000,  # Enhanced token limit
+                        chat_history_token_ratio=0.7,  # 70% for short-term memory
+                        token_flush_size=3000,  # Flush size for long-term memory
+                        async_database_uri=convert_url_for_asyncpg(os.getenv("DATABASE_URL", ""))  # Use PostgreSQL with asyncpg for memory storage
+                    )
+                except Exception as e:
+                    print(f"Error creating async memory for session {session_key}: {e}")
+                    # Fallback to in-memory storage
+                    session_memories[session_key] = Memory.from_defaults(
+                        session_id=session_key, 
+                        token_limit=40000,
+                        chat_history_token_ratio=0.7,
+                        token_flush_size=3000
+                    )
             memory = session_memories[session_key]
             
             # Get agent workflow for the doc space
@@ -793,17 +819,23 @@ async def chat_stream(request: ChatRequest, db: Session = Depends(get_db)):
             # Get or create context for state sharing between agents (Google LlamaIndex approach)
             context_key = f"{request.doc_space_id}_{request.session_id}"
             if context_key not in session_contexts:
-                ctx = Context(workflow)
-                # Initialize state for agents using ctx.store (following Google's approach)
-                await ctx.store.set("state", {
-                    "customer_info": {},
-                    "orders": {},
-                    "support_tickets": {},
-                    "agent_notes": {},
-                    "current_agent": "KnowledgeAgent",
-                    "conversation_context": {}
-                })
-                session_contexts[context_key] = ctx
+                try:
+                    ctx = Context(workflow)
+                    # Initialize state for agents using ctx.store (following Google's approach)
+                    await ctx.store.set("state", {
+                        "customer_info": {},
+                        "orders": {},
+                        "support_tickets": {},
+                        "agent_notes": {},
+                        "current_agent": "KnowledgeAgent",
+                        "conversation_context": {}
+                    })
+                    session_contexts[context_key] = ctx
+                except Exception as e:
+                    print(f"Error creating async context for session {context_key}: {e}")
+                    # Fallback to basic context
+                    ctx = Context(workflow)
+                    session_contexts[context_key] = ctx
             else:
                 ctx = session_contexts[context_key]
             
@@ -929,12 +961,13 @@ async def update_agent_config(doc_space_id: str, agent_config: Dict[str, Any], d
     doc_space.agent_config = agent_config
     db.commit()
     
-    # Clear workflow cache for this doc space
+    # Clear workflow cache for this doc space to force workflow recreation
+    # but keep session_memories and session_contexts to preserve conversation history
     if doc_space_id in workflow_cache:
         del workflow_cache[doc_space_id]
     
     return JSONResponse(content={
-        "message": "Agent configuration updated successfully",
+        "message": "Agent configuration updated successfully, workflow cache cleared, memory preserved",
         "doc_space_id": doc_space_id,
         "agent_config": agent_config
     })
