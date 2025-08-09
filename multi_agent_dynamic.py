@@ -13,7 +13,7 @@ from google import genai
 from google.genai import types
 from llama_index.llms.google_genai import GoogleGenAI
 from llama_index.embeddings.google_genai import GoogleGenAIEmbedding
-from llama_index.core import Settings, VectorStoreIndex, Document
+from llama_index.core import Settings, VectorStoreIndex, Document, SummaryIndex
 from google.genai.types import EmbedContentConfig
 from sqlalchemy import make_url
 from llama_index.vector_stores.postgres import PGVectorStore
@@ -41,6 +41,19 @@ session_memories: Dict[str, Memory] = {}
 
 # Global context storage for sessions (for state sharing between agents)
 session_contexts: Dict[str, Context] = {}
+
+# Helper function to convert DATABASE_URL for asyncpg
+def convert_url_for_asyncpg(url: str) -> str:
+    """Convert PostgreSQL URL for asyncpg compatibility"""
+    if not url:
+        return url
+    
+    # Apply all transformations in one chain
+    return (url.replace("postgresql://", "postgresql+asyncpg://")
+              .replace("&channel_binding=require", "")
+              .replace("sslmode=require", "ssl=require")
+              .replace("sslmode=prefer", "ssl=prefer")
+              .replace("sslmode=disable", "ssl=disable"))
 
 # SQLAlchemy setup
 class Base(DeclarativeBase):
@@ -212,13 +225,106 @@ def create_knowledge_agent(doc_space_id: str, config: Dict[str, Any], agent_conf
         await ctx.store.set("state", current_state)
         return str(response)
     
+    async def summarize_documents(ctx: Context, topic: str = "") -> str:
+        """Summarize documents in the knowledge base for a specific topic or general summary"""
+        print(f"📄 Summarizing documents for topic: {topic or 'general'}")
+        
+        try:
+            # First, retrieve relevant documents using vector index
+            retriever = index.as_retriever(
+                similarity_top_k=10,  # Get more documents for comprehensive summary
+                filters=MetadataFilters(
+                    filters=[
+                        MetadataFilter(
+                            key="doc_space_id",
+                            value=doc_space_id,
+                            operator=FilterOperator.EQ
+                        )
+                    ]
+                ),
+            )
+            
+            # Retrieve documents based on topic or get general documents
+            if topic:
+                nodes = retriever.retrieve(topic)
+            else:
+                # For general summary, use a broad query
+                nodes = retriever.retrieve("tổng quan thông tin sản phẩm dịch vụ")
+            
+            if not nodes:
+                return "Không tìm thấy tài liệu nào để tóm tắt."
+            
+            print(f"🔍 Retrieved {len(nodes)} documents for summarization")
+            
+            # Extract Node objects from NodeWithScore objects
+            # retriever.retrieve() returns NodeWithScore objects, but SummaryIndex needs Node objects
+            node_objects = [node_with_score.node for node_with_score in nodes]
+            
+            # Build summary index from extracted nodes - THIS IS THE BEST PRACTICE
+            # SummaryIndex is specifically designed for summarization tasks
+            # It stores nodes sequentially and processes them comprehensively
+            summary_index = SummaryIndex(node_objects)
+            
+            # Create summary query engine with tree_summarize mode
+            # tree_summarize works hierarchically: summarizes chunks, then combines summaries
+            summary_query_engine = summary_index.as_query_engine(
+                response_mode="tree_summarize",
+                llm=llm_gemini,
+                use_async=True  # Enable async for better performance
+            )
+            
+            # Create query based on topic
+            if topic:
+                query = f"Hãy tóm tắt thông tin về chủ đề '{topic}'. Bao gồm các điểm chính, thông tin quan trọng và kết luận ngắn gọn. Trả lời bằng tiếng Việt."
+            else:
+                query = "Hãy tóm tắt tổng quan thông tin từ tài liệu. Bao gồm các chủ đề chính, thông tin quan trọng nhất và tổng quan về nội dung. Trả lời bằng tiếng Việt."
+            
+            print(f"🔍 Executing summary query with SummaryIndex + tree_summarize")
+            
+            # Execute query with tree_summarize on SummaryIndex
+            summary_response = summary_query_engine.query(query)
+            
+            if not summary_response or not str(summary_response).strip():
+                return "Không thể tạo tóm tắt từ tài liệu hiện có."
+            
+            # Store summary in context for future reference
+            current_state = await ctx.store.get("state", {})
+            if "summaries" not in current_state:
+                current_state["summaries"] = []
+            
+            current_state["summaries"].append({
+                "topic": topic or "general",
+                "summary": str(summary_response),
+                "timestamp": str(datetime.now())
+            })
+            
+            # Keep only last 5 summaries
+            if len(current_state["summaries"]) > 5:
+                current_state["summaries"] = current_state["summaries"][-5:]
+            
+            await ctx.store.set("state", current_state)
+            
+            print(f"✅ Summary generated successfully for topic: {topic or 'general'}")
+            return f"📄 Tóm tắt về '{topic or 'tổng quan'}':\n\n{str(summary_response)}"
+            
+        except Exception as e:
+            print(f"❌ Error in summarize_documents: {str(e)}")
+            return f"Lỗi khi tạo tóm tắt: {str(e)}. Vui lòng thử lại."
+    
     # Create tools
     qa_tool = FunctionTool.from_defaults(
         fn=query_knowledge_with_context, 
         name="query_knowledge", 
         description="Truy vấn cơ sở kiến thức về sản phẩm và thông tin. Sử dụng khi cần thông tin chi tiết về sản phẩm, dịch vụ hoặc chính sách."
     )
-    tools = [qa_tool]
+    
+    summary_tool = FunctionTool.from_defaults(
+        fn=summarize_documents,
+        name="summarize_documents",
+        description="Tóm tắt tài liệu trong cơ sở kiến thức. Có thể tóm tắt theo chủ đề cụ thể hoặc tóm tắt tổng quan. Sử dụng khi khách hàng muốn có cái nhìn tổng quan về thông tin."
+    )
+    
+    tools = [qa_tool, summary_tool]
     
     # Build can_handoff_to list and enabled agents description based on what's actually enabled
     can_handoff_to = []
@@ -241,8 +347,14 @@ def create_knowledge_agent(doc_space_id: str, config: Dict[str, Any], agent_conf
 
 Vai trò chính:
 1. Trả lời câu hỏi về sản phẩm, dịch vụ, chính sách bằng query_knowledge
-2. Phân tích ý định người dùng để quyết định có cần chuyển hướng không
-3. Chỉ chuyển hướng khi thực sự cần thiết và phù hợp
+2. Tóm tắt thông tin tài liệu bằng summarize_documents khi khách hàng cần cái nhìn tổng quan
+3. Phân tích ý định người dùng để quyết định có cần chuyển hướng không
+4. Chỉ chuyển hướng khi thực sự cần thiết và phù hợp
+
+Cách sử dụng tools:
+- query_knowledge: Cho câu hỏi cụ thể về sản phẩm, dịch vụ, chính sách
+- summarize_documents: Khi khách hàng muốn tóm tắt, tổng quan, hoặc hiểu chung về một chủ đề
+You must ALWAYS use at least one of the tools provided when answering a question; do NOT rely on prior knowledge.\
 
 Quy tắc chuyển hướng:"""
     
@@ -619,7 +731,8 @@ async def chat(request: ChatRequest, db: Session = Depends(get_db)):
                 session_id=session_key, 
                 token_limit=40000,  # Enhanced token limit
                 chat_history_token_ratio=0.7,  # 70% for short-term memory
-                token_flush_size=3000  # Flush size for long-term memory
+                token_flush_size=3000,  # Flush size for long-term memory
+                async_database_uri=convert_url_for_asyncpg(os.getenv("DATABASE_URL", ""))  # Use PostgreSQL with asyncpg for memory storage
             )
         memory = session_memories[session_key]
         
@@ -669,7 +782,8 @@ async def chat_stream(request: ChatRequest, db: Session = Depends(get_db)):
                     session_id=session_key, 
                     token_limit=40000,  # Enhanced token limit
                     chat_history_token_ratio=0.7,  # 70% for short-term memory
-                    token_flush_size=3000  # Flush size for long-term memory
+                    token_flush_size=3000,  # Flush size for long-term memory
+                    async_database_uri=convert_url_for_asyncpg(os.getenv("DATABASE_URL", ""))  # Use PostgreSQL with asyncpg for memory storage
                 )
             memory = session_memories[session_key]
             
@@ -704,50 +818,59 @@ async def chat_stream(request: ChatRequest, db: Session = Depends(get_db)):
             )
             
             # Stream events as they come in
+            current_agent = None
+            has_stream_content = False
             async for event in handler.stream_events():
                 if isinstance(event, AgentInput):
                     agent_name = getattr(event, 'current_agent_name', 'Unknown')
-                    agent_input_data = {
-                        "type": "agent_input",
-                        "data": f"Agent {agent_name} đang xử lý..."
-                    }
-                    yield f"data: {json.dumps(agent_input_data)}\n\n"
+                    # Chỉ hiển thị khi agent thay đổi để tránh spam
+                    if current_agent != agent_name:
+                        current_agent = agent_name
+                        agent_input_data = {
+                            "type": "agent_start",
+                            "data": f"🤖 {agent_name} đang phân tích...",
+                            "agent": agent_name
+                        }
+                        yield f"data: {json.dumps(agent_input_data)}\n\n"
                     
                 elif isinstance(event, AgentStream):
                     # Stream the actual response content
-                    stream_data = {
-                        "type": "stream",
-                        "data": event.delta or ""
-                    }
-                    yield f"data: {json.dumps(stream_data)}\n\n"
+                    if event.delta and event.delta.strip():
+                        has_stream_content = True
+                        stream_data = {
+                            "type": "stream",
+                            "data": event.delta
+                        }
+                        yield f"data: {json.dumps(stream_data)}\n\n"
                     
                 elif isinstance(event, ToolCall):
                     tool_call_data = {
                         "type": "tool_call",
-                        "data": f"Đang gọi công cụ: {event.tool_name}"
+                        "data": f"🔧 Sử dụng công cụ: {event.tool_name}",
+                        "tool_name": event.tool_name
                     }
                     yield f"data: {json.dumps(tool_call_data)}\n\n"
                     
-                elif isinstance(event, ToolCallResult):
-                    tool_result_data = {
-                        "type": "tool_result", 
-                        "data": f"Hoàn thành công cụ: {event.tool_name}"
-                    }
-                    yield f"data: {json.dumps(tool_result_data)}\n\n"
+                # elif isinstance(event, ToolCallResult):
+                #     tool_result_data = {
+                #         "type": "tool_result", 
+                #         "data": f"Hoàn thành công cụ: {event.tool_name}"
+                #     }
+                #     yield f"data: {json.dumps(tool_result_data)}\n\n"
                     
-                elif isinstance(event, AgentOutput):
-                    agent_output_data = {
-                        "type": "agent_output",
-                        "data": "Agent đã hoàn thành xử lý"
-                    }
-                    yield f"data: {json.dumps(agent_output_data)}\n\n"
+                # elif isinstance(event, AgentOutput):
+                #     agent_output_data = {
+                #         "type": "agent_output",
+                #         "data": "Agent đã hoàn thành xử lý"
+                #     }
+                #     yield f"data: {json.dumps(agent_output_data)}\n\n"
                     
-                elif isinstance(event, StopEvent):
-                    stop_data = {
-                        "type": "stop_event",
-                        "data": "Workflow đã hoàn thành"
-                    }
-                    yield f"data: {json.dumps(stop_data)}\n\n"
+                # elif isinstance(event, StopEvent):
+                #     stop_data = {
+                #         "type": "stop_event",
+                #         "data": "Workflow đã hoàn thành"
+                #     }
+                #     yield f"data: {json.dumps(stop_data)}\n\n"
             
             # Get the final result
             final_response = await handler
@@ -756,12 +879,13 @@ async def chat_stream(request: ChatRequest, db: Session = Depends(get_db)):
             state = await ctx.store.get("state", {})
             current_agent = state.get("current_agent", "KnowledgeAgent")
             
-            # Send final result with agent info
+            # Send final result - always send this to ensure response is displayed
             final_data = {
-                "type": "final_result",
+                "type": "final_response" if has_stream_content else "complete_response",
                 "data": str(final_response),
                 "agent": current_agent,
-                "session_id": request.session_id
+                "session_id": request.session_id,
+                "has_streamed": has_stream_content
             }
             yield f"data: {json.dumps(final_data)}\n\n"
 

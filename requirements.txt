@@ -15,6 +15,10 @@ python-multipart>=0.0.6
 # Loại bỏ llama-index-tools-google vì chỉ cần cho Gmail, Drive, etc.
 google-genai>=0.1.0
 
+# Database dependencies
+psycopg2-binary>=2.9.0
+asyncpg>=0.29.0
+
 # Other dependencies
 python-dotenv>=1.0.0
 pydantic>=2.0.0

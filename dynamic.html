@@ -237,29 +237,32 @@
                                 const eventData = JSON.parse(line.slice(6));
                                 const streamElement = document.getElementById(streamMessageId);
                                 
-                                if (eventData.type === 'stream') {
+                                if (eventData.type === 'processing') {
+                                    // Initial processing message
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + eventData.data;
+                                } else if (eventData.type === 'agent_start') {
+                                    // Agent started processing - only show if no content yet
+                                    if (!streamContent) {
+                                        streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + eventData.data;
+                                    }
+                                } else if (eventData.type === 'stream') {
                                     // Real streaming content - append delta to the response
                                     streamContent += eventData.data;
                                     streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent;
-                                } else if (eventData.type === 'final_result') {
-                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + eventData.data;
+                                } else if (eventData.type === 'tool_call') {
+                                    // Show tool call status - keep existing content
+                                    const currentContent = streamContent || 'Đang xử lý...';
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + currentContent + '<br><em>' + eventData.data + '</em>';
+                                } else if (eventData.type === 'final_response' || eventData.type === 'complete_response') {
+                                    // Final result - use streamed content if available, otherwise use final data
+                                    const finalContent = streamContent || eventData.data;
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + finalContent;
                                 } else if (eventData.type === 'error') {
                                     streamElement.innerHTML = '<strong>AI (Stream) - Lỗi:</strong> ' + eventData.data;
-                                } else if (eventData.type === 'agent_input') {
-                                    // Show agent processing status
-                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + eventData.data;
-                                } else if (eventData.type === 'tool_call') {
-                                    // Show tool call status
-                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent + '<br><em>' + eventData.data + '</em>';
-                                } else if (eventData.type === 'tool_result') {
-                                    // Show tool result status
-                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent + '<br><em>' + eventData.data + '</em>';
-                                } else if (eventData.type === 'agent_output') {
-                                    // Show agent completion status
-                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent + '<br><em>' + eventData.data + '</em>';
                                 } else {
                                     // Handle other event types
-                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + streamContent + '<br><em>[' + eventData.type + '] ' + eventData.data + '</em>';
+                                    const currentContent = streamContent || 'Đang xử lý...';
+                                    streamElement.innerHTML = '<strong>AI (Stream):</strong> ' + currentContent + '<br><em>[' + eventData.type + '] ' + eventData.data + '</em>';
                                 }
                             } catch (e) {
                                 console.log('Parse error:', e);
